@@ -33,7 +33,7 @@ export function installKind(cliPath = CLI_PATH) {
 }
 
 const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
-  const child = spawn(cmd, args, { stdio: 'inherit', ...opts });
+  const child = spawn(cmd, args, { stdio: 'inherit', ...opts, windowsHide: true });
   child.on('error', reject);
   child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with code ${code}`))));
 });

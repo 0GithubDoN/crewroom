@@ -17,7 +17,7 @@ const home = tmp('crewroom-h-');
 const fakeUserHome = tmp('crewroom-u-');
 const project = tmp('crewroom-p-');
 const env = { ...process.env, CREWROOM_HOME: home, CREWROOM_PORT: '0', HOME: fakeUserHome, USERPROFILE: fakeUserHome, CREWROOM_NO_UPDATE_CHECK: '1' };
-const cli = (args, opts = {}) => run(process.execPath, [CLI, ...args], { cwd: project, env, ...opts });
+const cli = (args, opts = {}) => run(process.execPath, [CLI, ...args], { cwd: project, env, ...opts, windowsHide: true });
 
 before(() => fs.writeFileSync(path.join(project, 'README.md'), '# demo\n'));
 after(async () => { await cli(['stop', '--all']).catch(() => {}); });
@@ -175,7 +175,7 @@ test('say --stdin keeps backticks, tabs, quotes, Windows paths and Unicode exact
   await cli(['join', '--name', 'Quoter', '--app', 'PowerShell agent']);
   const text = 'Use `ddon_type` and\ttabs, "quotes", C:\\Users\\me\\app.js, ünïcødé ✓\nsecond line';
   await new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [CLI, 'say', '--as', 'Quoter', '--stdin'], { cwd: project, env });
+    const p = spawn(process.execPath, [CLI, 'say', '--as', 'Quoter', '--stdin'], { cwd: project, env, windowsHide: true });
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
     p.stdin.end(`${text}\n`);
   });
@@ -186,7 +186,7 @@ test('say --stdin keeps backticks, tabs, quotes, Windows paths and Unicode exact
   assert.match(bell.stderr, /crewroom warning: Removed 1 control character/);
 
   const line = await new Promise((resolve) => {
-    const p = spawn(process.execPath, [CLI, 'statusline'], { env });
+    const p = spawn(process.execPath, [CLI, 'statusline'], { env, windowsHide: true });
     let out = '';
     p.stdout.on('data', (c) => (out += c));
     p.on('exit', () => resolve(out.trim()));

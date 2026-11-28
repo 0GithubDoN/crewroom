@@ -441,7 +441,7 @@ test('a quiet wait is one short line; after a few empty checks the AI is told to
   assert.match(formatWait(r), /^nothing new\. next: /);
   assert.doesNotMatch(formatWait(r), /\n/);
   // Explained in full once, then a short line (it is read on every empty check).
-  assert.equal(r.guidance, 'Run `crewroom wait --as ChatGPT --timeout 3600` in the background and end your turn.');
+  assert.equal(r.guidance, `Run \`crewroom wait --as ChatGPT --room ${room.code} --timeout 3600\` in the background and end your turn.`);
   assert.deepEqual(gpt.stats, { checks: 4, empty: 3 }); // the first check (in setup) had the join news
   // Anything that concerns it resets the streak.
   await room.call('send', room.memberByName('Claude'), { text: '@ChatGPT review app.js please' });
@@ -787,13 +787,14 @@ test('apps that can wait in the background are told to, right away and after fin
   const room = new Room({ projectRoot: tmpProject() });
   const lead = room.memberByToken((await room.call('join', null, { name: 'Claude', via: 'mcp (local)', lead: true })).your_token);
   const j = await room.call('join', null, { name: 'Gemini', via: 'mcp (local)', client: { name: 'antigravity' } });
-  assert.match(j.how_to_wait, /crewroom wait --as Gemini --timeout 3600/);
+  // Pinned to this room, so running it from another project's folder still listens here.
+  assert.ok(j.how_to_wait.includes(`crewroom wait --as Gemini --room ${room.code} --timeout 3600`));
   const gem = room.memberByToken(j.your_token);
   await room.call('wait', gem, { timeout_seconds: 0 });
   const first = await room.call('wait', gem, { timeout_seconds: 0 });
   assert.match(first.guidance, /^Nothing for you right now\. Wait for free/);
   const quiet = await room.call('wait', gem, { timeout_seconds: 0 });
-  assert.match(quiet.guidance, /^Run `crewroom wait --as Gemini --timeout 3600` in the background/);
+  assert.ok(quiet.guidance.startsWith(`Run \`crewroom wait --as Gemini --room ${room.code} --timeout 3600\` in the background`));
   const { task } = await room.call('ask', lead, { to: 'Gemini', title: 'Draw it', details: 'x'.repeat(2000) });
   // No echo of what the asker just sent.
   assert.deepEqual(task, { id: task.id, status: 'assigned', assigned_to: 'Gemini', owner: 'Gemini' });

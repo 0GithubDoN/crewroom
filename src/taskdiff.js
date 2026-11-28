@@ -56,7 +56,7 @@ function modifiedSince(projectRoot, since, limit = 4000) {
 
 function gitHead(projectRoot, rel) {
   try {
-    return execFileSync('git', ['show', `HEAD:${rel}`], { cwd: projectRoot, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: MAX_FILE * 2 }).toString('utf8');
+    return execFileSync('git', ['show', `HEAD:${rel}`], { cwd: projectRoot, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: MAX_FILE * 2, windowsHide: true }).toString('utf8');
   } catch {
     return null;
   }

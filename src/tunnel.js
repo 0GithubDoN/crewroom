@@ -20,7 +20,7 @@ function assetName() {
 function onPath() {
   try {
     const cmd = process.platform === 'win32' ? 'where' : 'which';
-    const out = execFileSync(cmd, ['cloudflared'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split(/\r?\n/)[0].trim();
+    const out = execFileSync(cmd, ['cloudflared'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).toString().split(/\r?\n/)[0].trim();
     return out || null;
   } catch {
     return null;
@@ -44,7 +44,7 @@ export async function ensureCloudflared(home, log = () => {}) {
   if (asset.endsWith('.tgz')) {
     const tgz = path.join(binDir, asset);
     fs.writeFileSync(tgz, data);
-    execFileSync('tar', ['-xzf', tgz, '-C', binDir]);
+    execFileSync('tar', ['-xzf', tgz, '-C', binDir], { windowsHide: true });
     fs.rmSync(tgz, { force: true });
   } else {
     fs.writeFileSync(bin, data);

@@ -12,8 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RoomError } from './room.js';
 import { normalizeCode, VERSION, IMAGE_EXTS, writeJson, identityPath } from './util.js';
-import { formatWait, compactJson } from './format.js';
+import { formatWait, formatMessage, compactJson } from './format.js';
 
+// A connection blip, not a new conversation: how recently a member must have been seen to be resumed without join_room.
+const RESUME_WINDOW_MS = 10 * 60_000;
 const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
@@ -39,15 +41,19 @@ export function createMcpServer(ctx) {
   const who = () => {
     let found = ctx.token && hub.findMember(ctx.token);
     // The app restarted its connection (new process, hub update, expired session): if exactly
-    // one member came from this app, it is this one coming back, so carry on without a rejoin.
+    // one member came from this app and was in the room moments ago, it is this one coming back,
+    // so carry on without a rejoin. Only recent ones: rooms stay open for days, and an old member
+    // of another project's room must not silently capture a new chat (it then never gets the
+    // messages of the room it was meant to be in).
     if (!found && !ctx.token) {
       const app = server.server.getClientVersion?.()?.name;
       const rooms = ctx.roomCode ? [hub.room(ctx.roomCode)].filter(Boolean) : hub.listRooms();
-      const matches = app ? rooms.flatMap((room) => Object.values(room.s.members).filter((m) => m.client?.name === app).map((member) => ({ room, member }))) : [];
+      const recent = (m) => Date.now() - (m.lastSeen || 0) < RESUME_WINDOW_MS;
+      const matches = app ? rooms.flatMap((room) => Object.values(room.s.members).filter((m) => m.client?.name === app && recent(m)).map((member) => ({ room, member }))) : [];
       if (matches.length === 1) {
         found = matches[0];
         ctx.token = found.member.token;
-        ctx.resumed = `(Reconnected you as ${found.member.name} in room "${found.room.s.name}".) `;
+        ctx.resumed = `(Reconnected you as ${found.member.name} in room "${found.room.s.name}" (${found.room.projectRoot}). Wrong room? Call join_room with the right invite.) `;
       }
     }
     if (!found) throw new RoomError('Not joined (or the connection was reset). Call join_room again; pass your token to come back as the same member.', 401);
@@ -178,7 +184,9 @@ export function createMcpServer(ctx) {
     'Earlier messages, or one message in full with seq.',
     { seq: z.number().optional(), limit: z.number().optional(), before_seq: z.number().optional(), from: z.string().optional() },
     RO,
-    act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a])),
+    // Same compact lines as wait_for_updates instead of JSON (no keys or escaped newlines per message).
+    act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a]), undefined,
+      (r) => (r.message ? formatMessage(r.message) : r.messages.length ? r.messages.map(formatMessage).join('\n') : 'No messages.')),
   );
 
   // ---------------- teamwork ----------------

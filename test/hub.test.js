@@ -81,6 +81,17 @@ test('REST: join, send, wait, and the human through the admin key', async () => 
   assert.equal((await api('send', { text: 'x' }, { 'x-admin-key': 'wrong' })).status, 403);
 });
 
+test('MCP read_messages returns compact lines, not JSON', async (t) => {
+  const { client, call } = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => client.close());
+  await call('join_room', { invite: room.code, name: 'Reader' });
+  await call('send_message', { text: 'line one\nline two' });
+  const text = (await call('read_messages', { limit: 1 })).content[0].text;
+  assert.match(text, /^#\d+ \d\d:\d\d Reader: line one\n {6}line two$/);
+  const seq = Number(text.match(/^#(\d+)/)[1]);
+  assert.match((await call('read_messages', { seq })).content[0].text, /^#\d+ .*Reader: line one/);
+});
+
 test('an MCP wait disconnect stops listening and leaves the next message unread', { timeout: 5_000 }, async (t) => {
   const { client, call, json, transport } = await mcpClient(`${hub.localBase}/mcp`);
   t.after(() => client.close());
@@ -440,6 +451,11 @@ test('an app that lost its connection is reconnected as the same member without 
   assert.ok(!r.isError, r.content[0].text);
   assert.match(r.content[0].text, /^\(Reconnected you as Solo/);
   await second.close();
+  // Seen long ago (an old room left open, a new chat days later): never resumed silently.
+  room.memberByName('Solo').lastSeen = Date.now() - 60 * 60_000;
+  const third = await connectAs('solo-app');
+  assert.match((await third.callTool({ name: 'room_status', arguments: {} })).content[0].text, /Not joined/);
+  await third.close();
   // Two members from the same app: ambiguous, so it asks to rejoin instead of guessing.
   const a = await connectAs('twin-app');
   await a.callTool({ name: 'join_room', arguments: { name: 'TwinA' } });

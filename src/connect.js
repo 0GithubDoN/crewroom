@@ -59,7 +59,7 @@ export const APPS = [
 
 function which(cmd) {
   try {
-    const out = execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split(/\r?\n/)[0].trim();
+    const out = execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).toString().split(/\r?\n/)[0].trim();
     return out || null;
   } catch {
     return null;
@@ -166,7 +166,7 @@ export function configureApp(app, { remove = false } = {}) {
     if (!bin) return [{ ok: false, message: `Claude Code CLI not found. If you use Claude Code, run:\n    ${manual}` }];
     // On Windows `claude` is usually a .cmd shim, which needs a shell (and quoted arguments).
     const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
-    const run = (args) => execFileSync(shell ? `"${bin}"` : bin, shell ? args.map((a) => (/[\s&()]/.test(a) ? `"${a}"` : a)) : args, { stdio: ['ignore', 'pipe', 'pipe'], shell });
+    const run = (args) => execFileSync(shell ? `"${bin}"` : bin, shell ? args.map((a) => (/[\s&()]/.test(a) ? `"${a}"` : a)) : args, { stdio: ['ignore', 'pipe', 'pipe'], shell, windowsHide: true });
     try { run(['mcp', 'remove', '--scope', 'user', SERVER]); } catch {}
     if (remove) return [{ ok: true, message: 'removed from Claude Code' }, claudeStatusline({ remove: true })].filter(Boolean);
     try {

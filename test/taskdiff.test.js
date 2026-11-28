@@ -14,7 +14,7 @@ function fixture(t) {
 
 test('taskdiff counts a small edit in a 2,000-line CRLF checkout like Git', (t) => {
   const { project, data } = fixture(t);
-  const git = (...args) => execFileSync('git', args, { cwd: project, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+  const git = (...args) => execFileSync('git', args, { cwd: project, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', windowsHide: true });
   git('init', '--quiet', '--template=');
   git('config', 'core.autocrlf', 'true');
   const file = 'large.txt';

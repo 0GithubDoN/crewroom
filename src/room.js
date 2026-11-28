@@ -391,7 +391,7 @@ export class Room extends EventEmitter {
     const can = member.via === 'cli' || /claude[- ]?code|antigravity|gemini[- ]?cli/i.test(app) || (member.capabilities || []).includes('background-commands');
     if (!can) return null;
     const as = /\s/.test(member.name) ? `"${member.name}"` : member.name;
-    return `crewroom wait --as ${as} --timeout 3600`;
+    return `crewroom wait --as ${as} --room ${this.code} --timeout 3600`;
   }
 
   _resolveTarget(to) {
@@ -2264,9 +2264,9 @@ function guidance(room, actor, lead, msgs, tasks, queued = 0, { timeoutMs = 0 } 
   const canRest = actor.via === 'cli' || room.s.settings.idle === 'rest';
   if (canRest && !msgs.length && !tasks.mine.length && (actor._empty || 0) >= REST_AFTER && timeoutMs < 120_000) {
     return (actor.via === 'cli'
-      ? `Nothing is happening. To save tokens, run \`crewroom wait --as ${/\s/.test(actor.name) ? `"${actor.name}"` : actor.name} --timeout 3600\` as a background command if your app can (it wakes you when something concerns you), and end your turn.`
+      ? `Nothing is happening. To save tokens, run \`crewroom wait --as ${/\s/.test(actor.name) ? `"${actor.name}"` : actor.name} --room ${room.code} --timeout 3600\` as a background command if your app can (it wakes you when something concerns you), and end your turn.`
       : actor.via === 'mcp (local)'
-        ? `Nothing is happening. To save tokens, stop checking. If you can run a terminal command in the background that wakes you when it ends, run \`crewroom wait --token ${actor.token} --timeout 3600\` in the project folder; otherwise end your turn and you will see what happened when you are called back.`
+        ? `Nothing is happening. To save tokens, stop checking. If you can run a terminal command in the background that wakes you when it ends, run \`crewroom wait --token ${actor.token} --room ${room.code} --timeout 3600\` in the project folder; otherwise end your turn and you will see what happened when you are called back.`
         : 'Nothing is happening. To save tokens, stop checking now and end your turn; you will see what happened when you are called back.') + more;
   }
   if (isLead && room.s.messages.length > CHAPTER_NUDGE) {
