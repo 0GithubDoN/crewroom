@@ -384,6 +384,16 @@ export class Hub {
   async _roomRoute(req, res, room, sub, url, local) {
     const isAdmin = (k) => k && k === room.adminKey;
 
+    if (sub[0] === 'stop' && sub.length === 1) {
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'POST');
+        throw new RoomError('Use POST to stop the room.', 405);
+      }
+      if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong or missing dashboard key.', 403);
+      this.closeRoom(room.code);
+      return sendJson(res, 200, { closed: room.code });
+    }
+
     if (sub.length === 0 || sub[0] === 'join') {
       return sendText(res, 200, inviteText(room, { links: this.links(room), viaPublic: !local }));
     }

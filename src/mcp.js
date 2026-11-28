@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RoomError } from './room.js';
 import { normalizeCode, VERSION, IMAGE_EXTS, writeJson, identityPath } from './util.js';
-import { formatWait, formatMessage, compactJson } from './format.js';
+import { formatWait, formatMessage, formatPlain, compactJson } from './format.js';
 
 // A connection blip, not a new conversation: how recently a member must have been seen to be resumed without join_room.
 const RESUME_WINDOW_MS = 10 * 60_000;
@@ -169,12 +169,12 @@ export function createMcpServer(ctx) {
     }, formatWait),
   );
 
-  tool('room_status', 'Room overview. scope "me": just your work now (tasks, claims, unread, latest from human and lead).', { scope: z.enum(['room', 'me']).optional() }, RO, act((a) => (a.scope === 'me' ? ['my_work', {}] : ['status', {}])));
+  tool('room_status', 'Room overview. scope "me": just your tasks, claims, unread and latest from human/lead.', { scope: z.enum(['room', 'me']).optional() }, RO, act((a) => (a.scope === 'me' ? ['my_work', {}] : ['status', {}]), undefined, formatPlain));
 
   tool(
     'send_message',
-    'Post to everyone, or to one member with "to" (name, "lead", "human"). @Name gets attention. react_to: react to #seq with an emoji as text instead of replying "ok".',
-    { text: z.string(), to: z.string().optional(), attachments: z.array(z.string()).optional().describe('Shared file ids.'), react_to: z.number().optional(), delete_seq: z.number().optional().describe('Delete your message #seq.') },
+    'Post to everyone or "to" (name, "lead", "human"). @Name notifies; reply_to: #seq; react_to: emoji as text.',
+    { text: z.string(), to: z.string().optional(), reply_to: z.number().optional(), activity: z.string().optional(), attachments: z.array(z.string()).optional().describe('File ids.'), react_to: z.number().optional(), delete_seq: z.number().optional().describe('Delete #seq.') },
     WRITE,
     act((a) => (a.delete_seq ? ['delete_message', { seq: a.delete_seq }] : a.react_to ? ['react', { seq: a.react_to, emoji: a.text }] : ['send', a])),
   );
@@ -211,29 +211,30 @@ export function createMcpServer(ctx) {
 
   tool(
     'update_task',
-    'take (reserves its files) | done / blocked / cancel (result goes to the asker; the check runs first) | wait (for a task you gave) | diff (what changed) | review (verdict approve or changes, rating 1-5, note in result).',
+    'take | done / blocked / cancel (runs check) | wait | diff | review (verdict, rating 1-5, note in result).',
     {
       task_id: z.string(),
       action: z.enum(['take', 'done', 'blocked', 'cancel', 'wait', 'diff', 'review']),
       result: z.string().optional(),
+      activity: z.string().optional(),
       verdict: z.enum(['approve', 'changes']).optional(),
       rating: z.number().optional(),
-      attachments: z.array(z.string()).optional().describe('Shared file ids, e.g. an image you made.'),
+      attachments: z.array(z.string()).optional().describe('File ids.'),
       wait_seconds: z.number().optional(),
     },
     WRITE,
     act((a) => {
-      if (a.action === 'take') return ['take_task', { task_id: a.task_id }];
+      if (a.action === 'take') return ['take_task', { task_id: a.task_id, activity: a.activity }];
       if (a.action === 'wait') return ['wait_task', { task_id: a.task_id, wait_seconds: a.wait_seconds ?? 45 }];
       if (a.action === 'diff') return ['task_diff', { task_id: a.task_id }];
-      if (a.action === 'review') return ['review_task', { task_id: a.task_id, verdict: a.verdict, rating: a.rating, note: a.result }];
-      return ['finish_task', { task_id: a.task_id, result: a.result, attachments: a.attachments, status: a.action === 'cancel' ? 'cancelled' : a.action }];
+      if (a.action === 'review') return ['review_task', { task_id: a.task_id, verdict: a.verdict, rating: a.rating, note: a.result, activity: a.activity }];
+      return ['finish_task', { task_id: a.task_id, result: a.result, attachments: a.attachments, activity: a.activity, status: a.action === 'cancel' ? 'cancelled' : a.action }];
     }),
   );
 
   tool(
     'update_me',
-    'Your state: activity, status, focus, model, avatar, checkpoint (notes to self, returned when you rejoin), usage numbers if your app shows them.',
+    'Your state: activity, status, focus, model, avatar, checkpoint (notes to self, returned on rejoin), usage numbers if your app shows them.',
     {
       activity: z.string().optional(),
       status: z.enum(['online', 'away']).optional(),
@@ -281,7 +282,7 @@ export function createMcpServer(ctx) {
 
   tool(
     'toolbox',
-    'Shared commands by name (lint, test...). list | add (name, command, description) | run (approved ones run without asking) | remove.',
+    'Shared commands by name (lint, test...). list | add (name, command, description) | run (approved ones need no OK) | remove.',
     { action: z.enum(['list', 'add', 'run', 'remove']), name: z.string().optional(), command: z.string().optional(), description: z.string().optional(), wait_seconds: z.number().optional() },
     WRITE,
     act('toolbox'),
@@ -290,7 +291,7 @@ export function createMcpServer(ctx) {
 
   tool(
     'lead_action',
-    'Lead only. new_chapter (value = summary): archive the chat, all continue fresh. summary / brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause / resume (name, or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
+    'Lead only. new_chapter (value=summary): archive chat, continue fresh. summary/brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause/resume (name or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
     { action: z.enum(['new_chapter', 'summary', 'knowledge', 'rank', 'pause', 'resume', 'stop', 'lead', 'brief', 'focus']), name: z.string().optional(), value: z.string().optional() },
     WRITE,
     act((a) => {

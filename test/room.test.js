@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Room, HUMAN } from '../src/room.js';
-import { formatWait } from '../src/format.js';
+import { formatWait, formatMessage } from '../src/format.js';
 
 const tmpProject = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-p-'));
@@ -651,6 +651,12 @@ test('a check needs the human unless its command is an approved toolbox tool', a
   await room.call('take_task', gpt, { task_id: task.id });
   await room.call('finish_task', gpt, { task_id: task.id, result: 'x' });
   await until(() => room.s.tasks[task.id].checkResult?.status === 'waiting for approval');
+  // Its own task moving to "checking" is one line, and not work to redo.
+  const pending = await room.call('wait', gpt, { timeout_seconds: 0 });
+  const line = pending.your_tasks.find((t) => t.id === task.id);
+  assert.equal(line.brief, true);
+  assert.equal(line.result, undefined);
+  assert.doesNotMatch(pending.guidance, /active task/);
   await room.call('approve_command', HUMAN, { command_id: room.s.tasks[task.id].checkResult.commandId, approve: true });
   await until(() => room.s.tasks[task.id].status === 'done');
   // Approved once in the toolbox: runs without asking from then on.
@@ -809,5 +815,31 @@ test('apps that can wait in the background are told to, right away and after fin
   const web = room.memberByToken((await room.call('join', null, { name: 'Web', via: 'mcp (public link)', client: { name: 'perplexity' } })).your_token);
   await room.call('wait', web, { timeout_seconds: 0 });
   assert.doesNotMatch((await room.call('wait', web, { timeout_seconds: 0 })).guidance, /background/);
+  room.close();
+});
+
+test('send supports reply_to + activity, and task actions update activity without update_me', async () => {
+  const { room, members: [claude, gem] } = await setup('Claude', 'Gemini');
+  const first = await room.call('send', claude, { text: 'Initial question', activity: 'triaging' });
+  assert.equal(claude.activity, 'triaging');
+
+  const reply = await room.call('send', gem, { text: 'Answered!', to: 'Claude', reply_to: first.seq, activity: 'answering Claude' });
+  assert.equal(reply.reply_to, first.seq);
+  assert.equal(gem.activity, 'answering Claude');
+
+  const w = await room.call('wait', claude, { timeout_seconds: 0 });
+  const got = w.new_messages.find((m) => m.seq === reply.seq);
+  assert.equal(got.reply_to, first.seq);
+  assert.match(formatMessage(got), new RegExp(`↩ #${first.seq}: Answered!`));
+  assert.equal(room.dashboardMessages().find((m) => m.seq === reply.seq).reply_to, first.seq);
+  await assert.rejects(room.call('send', gem, { text: 'bad ref', reply_to: 99999 }), /No message #99999/);
+
+  const { task } = await room.call('ask', claude, { to: 'Gemini', title: 'Quick fix' });
+  await room.call('take_task', gem, { task_id: task.id, activity: 'implementing fix' });
+  assert.equal(gem.activity, 'implementing fix');
+  await room.call('finish_task', gem, { task_id: task.id, result: 'fixed', activity: 'idle after fix' });
+  assert.equal(gem.activity, 'idle after fix');
+  await room.call('review_task', claude, { task_id: task.id, verdict: 'approve', rating: 5, activity: 'planning next step' });
+  assert.equal(claude.activity, 'planning next step');
   room.close();
 });

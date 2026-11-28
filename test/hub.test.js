@@ -195,8 +195,8 @@ test('global MCP: join with an invite code, chat, edit files, view images', asyn
   assert.match(fs.readFileSync(path.join(project, 'index.js'), 'utf8'), /console\.info/);
   const img = await call('read_file', { path: 'logo.png' });
   assert.equal(img.content[0].type, 'image');
-  const status = json(await call('room_status'));
-  assert.ok(status.members.some((m) => m.name === 'ChatGPT'));
+  const status = (await call('room_status')).content[0].text;
+  assert.match(status, /^members:\n(  .*\n)*  ChatGPT \(/m); // plain text, not JSON
   await client.close();
 });
 
@@ -234,8 +234,8 @@ test('a lost MCP session can continue with the token', async () => {
   assert.match(denied.content[0].text, /Not joined/);
   const back = b.json(await b.call('join_room', { token: joined.your_token, name: 'ignored' }));
   assert.equal(back.your_token, joined.your_token);
-  const st = b.json(await b.call('room_status', {}));
-  assert.equal(st.you, 'Gemini');
+  const st = (await b.call('room_status', {})).content[0].text;
+  assert.match(st, /^you: Gemini$/m);
   await b.client.close();
 });
 
@@ -338,6 +338,49 @@ test('dashboard events are incremental, and older messages can be paged in', asy
   const hist = await (await fetch(`${hub.localBase}/r/${room.code}/history?key=${room.adminKey}&before=${firstSeq}`)).json();
   assert.ok(hist.messages.every((m) => m.seq < firstSeq));
   assert.equal((await fetch(`${hub.localBase}/r/${room.code}/history`)).status, 403);
+});
+
+test('the dashboard can explicitly stop its room and release active waits', { timeout: 5_000 }, async (t) => {
+  const stopped = hub.openRoom(tmp('crewroom-stoppable-'), { name: 'Stoppable project' });
+  t.after(() => hub.closeRoom(stopped.code));
+  const base = `${hub.localBase}/r/${stopped.code}`;
+  const events = await fetch(`${base}/events?key=${stopped.adminKey}`);
+  assert.equal(events.status, 200);
+  await events.body.cancel();
+  assert.equal(hub.room(stopped.code), stopped);
+
+  const { client, call, json } = await mcpClient(`${base}/mcp`);
+  t.after(() => client.close());
+  const joined = json(await call('join_room', { name: 'Stop listener' }));
+  const actor = stopped.memberByToken(joined.your_token);
+  await call('wait_for_updates', { timeout_seconds: 0 });
+
+  const stop = (headers = {}) => fetch(`${base}/stop`, { method: 'POST', headers });
+  assert.equal((await stop()).status, 403);
+  assert.equal((await stop({ authorization: `Bearer ${joined.your_token}` })).status, 403);
+  assert.equal((await stop({ 'x-admin-key': 'wrong' })).status, 403);
+  assert.equal((await fetch(`${base}/stop`, { headers: { 'x-admin-key': stopped.adminKey } })).status, 405);
+  assert.equal(hub.room(stopped.code), stopped);
+
+  const ready = new Promise((resolve) => {
+    const onChange = () => {
+      if (stopped.memberStatus(actor) !== 'listening') return;
+      stopped.off('change', onChange);
+      resolve();
+    };
+    stopped.on('change', onChange);
+    t.after(() => stopped.off('change', onChange));
+  });
+  const pending = call('wait_for_updates', { timeout_seconds: 60 }, { ok: false });
+  await ready;
+  const response = await stop({ 'x-admin-key': stopped.adminKey });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { closed: stopped.code });
+  assert.equal(hub.room(stopped.code), null);
+  assert.equal(hub.room(room.code), room);
+  const interrupted = await pending;
+  assert.ok(interrupted.isError);
+  assert.match(interrupted.content[0].text, /room is stopped.*crewroom start/i);
 });
 
 test('avatars are drawn locally as SVG', async () => {
@@ -472,7 +515,7 @@ test('an MCP join on this computer also saves the identity for terminal commands
   const file = path.join(hub.home, 'agents', room.code, 'termy.json');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).token, joined.your_token);
   const now = await call('room_status', { scope: 'me' });
-  assert.match(now.content[0].text, /"you":"Termy"/);
+  assert.match(now.content[0].text, /^you: Termy$/m);
   await client.close();
 });
 

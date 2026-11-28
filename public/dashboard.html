@@ -402,6 +402,13 @@
     background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+  .reply-chip {
+    font-size: 11px; padding: 0 6px; border-radius: 4px; line-height: 1.5;
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text);
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 500;
+  }
+  .reply-chip:hover { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .msg.flash .body { border-color: var(--accent); box-shadow: var(--ring); }
   .att { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .att img {
     width: auto; height: auto; min-width: 96px; min-height: 96px;
@@ -612,6 +619,7 @@
     border-radius: var(--r-md); padding: 9px 14px; box-shadow: var(--shadow);
     font-size: 13px; max-width: min(560px, 92vw); cursor: pointer;
   }
+  .toast.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
   #drop {
     position: fixed; inset: 0; background: var(--accent-soft); opacity: .94;
     border: 2px dashed var(--accent); display: none; place-items: center;
@@ -669,7 +677,13 @@
     header .hide-sm { display: none; }
   }
   @media (max-width: 640px) {
-    header { padding: 6px 10px; gap: 6px; }
+    header { flex-wrap: nowrap; height: 48px; min-height: 48px; padding: 6px 10px; gap: 5px; overflow: hidden; }
+    .brand { min-width: 0; margin-right: 0; gap: 6px; font-size: 14px; }
+    #roomName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    #leadPill, #updatePill { display: none !important; }
+    header button .btn-lbl { display: none; }
+    header button { width: 30px; height: 30px; padding: 6px; gap: 0; flex: none; }
+    header #publicBtn { width: auto; padding: 6px 7px; gap: 4px; }
     .filters { padding: 8px 10px; }
     #feed { padding: 10px 10px 6px; }
     form.composer { margin: 0 10px 10px; }
@@ -694,9 +708,12 @@
   <span class="pill hide-sm" id="connPill"><span class="dot starting"></span>connecting</span>
   <span class="pill" id="updatePill" style="display:none;cursor:pointer" title="Click to see how to update"></span>
   <span class="spacer"></span>
-  <button class="primary" id="inviteBtn">Invite AI</button>
-  <button id="publicBtn" title="Lets cloud AIs (ChatGPT, Claude.ai web) reach this room">Public: off</button>
-  <button id="pauseBtn">Pause</button>
+  <button class="primary" id="inviteBtn" title="Invite AI" aria-label="Invite AI">
+    <svg class="svg-ic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+    <span class="btn-lbl">Invite AI</span>
+  </button>
+  <button id="publicBtn" title="Lets cloud AIs (ChatGPT, Claude.ai web) reach this room" aria-label="Public link"><span class="dot off"></span><svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span class="btn-lbl">Public: off</span></button>
+  <button id="pauseBtn" title="Pause room" aria-label="Pause room"><svg class="svg-ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span class="btn-lbl">Pause</span></button>
   <button class="icon-btn" id="themeBtn" title="Switch light / dark theme" aria-label="Switch theme">
     <svg class="svg-ic" id="themeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
   </button>
@@ -887,6 +904,13 @@
   <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok" id="textDlgOk">Save</button></div>
 </form></dialog>
 
+<dialog id="modalDlg"><form method="dialog" id="modalForm">
+  <h2 id="modalTitle"></h2>
+  <div class="muted" id="modalMsg" style="font-size:13px;white-space:pre-wrap"></div>
+  <input type="text" id="modalInput" style="margin-top:12px;display:none">
+  <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok" id="modalOk">OK</button></div>
+</form></dialog>
+
 <dialog id="settingsDlg"><form method="dialog">
   <h2>Room settings</h2>
   <label for="setCommands">Commands on your computer, asked by AIs without a terminal (e.g. ChatGPT running “npm test”)</label>
@@ -906,7 +930,7 @@
   <textarea id="setRules" rows="5" placeholder="Never push to main without asking me.&#10;Write tests for every change.&#10;@Gemini make all images 1024px PNGs."></textarea>
   <label for="setKnowledge">Project knowledge files every AI reads first (comma-separated, inside the project)</label>
   <input type="text" id="setKnowledge" placeholder="CLAUDE.md, docs/architecture.md">
-  <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">Save</button></div>
+  <div class="buttons"><button type="button" class="danger" id="stopRoomBtn" style="margin-right:auto">Stop room</button><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">Save</button></div>
 </form></dialog>
 
 <script>
@@ -950,6 +974,54 @@ const avatar = (name, status, cls = '') => {
 
 const ICON_REACT = '<svg class="svg-ic" style="width:14px;height:14px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>';
 const ICON_TRASH = '<svg class="svg-ic" style="width:14px;height:14px" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>';
+const ICON_GLOBE = '<svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+const ICON_PAUSE = '<svg class="svg-ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+const ICON_PLAY = '<svg class="svg-ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
+// Cache last rendered HTML per container so unchanged panels never wipe DOM / selection / scroll.
+const htmlCache = new Map();
+function setHtml(el, html) {
+  if (!el || htmlCache.get(el) === html) return false;
+  htmlCache.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+function refreshTimes() {
+  document.querySelectorAll('[data-ago]').forEach((el) => {
+    const ts = Number(el.dataset.ago);
+    const next = ago(ts || 0);
+    if (el.textContent !== next) el.textContent = next;
+  });
+  document.querySelectorAll('[data-until]').forEach((el) => {
+    const ts = Number(el.dataset.until);
+    const prefix = el.dataset.prefix || '';
+    const next = ts ? `${prefix}${until(ts)}` : '';
+    if (el.textContent !== next) el.textContent = next;
+  });
+}
+function askModal({ title, message = '', input = false, value = '', placeholder = '', okLabel = 'OK', danger = false }) {
+  return new Promise((resolve) => {
+    const dlg = $('modalDlg');
+    const inp = $('modalInput');
+    const okBtn = $('modalOk');
+    $('modalTitle').textContent = title;
+    $('modalMsg').textContent = message;
+    $('modalMsg').style.display = message ? '' : 'none';
+    inp.style.display = input ? '' : 'none';
+    inp.value = value ?? '';
+    inp.placeholder = placeholder || '';
+    okBtn.textContent = okLabel;
+    okBtn.className = danger ? 'danger' : 'primary';
+    dlg.onclose = () => {
+      dlg.onclose = null;
+      if (dlg.returnValue !== 'ok') resolve(input ? null : false);
+      else resolve(input ? inp.value : true);
+    };
+    dlg.showModal();
+    if (input) { inp.focus(); inp.select(); }
+    else okBtn.focus();
+  });
+}
 
 // ---------------- Theme switcher ----------------
 function isDarkNow() {
@@ -985,13 +1057,16 @@ document.querySelectorAll('[data-pane-btn]').forEach((b) => {
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-key': KEY }, body: JSON.stringify(body || {}) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { alert(data.error || res.statusText); throw new Error(data.error); }
+  if (!res.ok) { toast(data.error || res.statusText, true); throw new Error(data.error); }
   return data;
 }
 const act = (action, body) => post(`${base}/api/${action}`, body);
 
+let eventSource = null;
 function connect() {
+  eventSource?.close();
   const es = new EventSource(`${base}/events?key=${encodeURIComponent(KEY)}`);
+  eventSource = es;
   es.onopen = () => { $('connPill').innerHTML = '<span class="dot on"></span>live'; };
   es.onerror = () => { $('connPill').innerHTML = '<span class="dot away"></span>reconnecting'; };
   es.onmessage = (e) => {
@@ -1147,7 +1222,7 @@ function messageNode(m) {
   const long = m.text.length > 700 || lines > 12;
   const att = (m.attachments || []).map((a) => a.mime.startsWith('image/') ? `<a href="${a.url}" data-view="${esc(a.url)}" data-name="${esc(a.name)}"><img src="${a.url}" alt="${esc(a.name)}"></a>` : `<a href="${a.url}" target="_blank" rel="noopener">📎 ${esc(a.name)}</a>`).join('');
   wrap.innerHTML = `${avatar(from)}<div class="col">
-    <div class="head"><span class="who" style="color:${m.fromId === 'human' ? 'var(--text)' : colorOf(m.from)}">${esc(from)}</span>${m.to !== 'everyone' ? `<span>→ ${esc(m.toId === 'human' ? 'you' : m.to)}</span>` : ''}${m.task_id ? `<span class="tag">${m.task_id}</span>` : ''}<span class="faint">${new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
+    <div class="head"><span class="who" style="color:${m.fromId === 'human' ? 'var(--text)' : colorOf(m.from)}">${esc(from)}</span>${m.to !== 'everyone' ? `<span>→ ${esc(m.toId === 'human' ? 'you' : m.to)}</span>` : ''}${m.task_id ? `<span class="tag">${m.task_id}</span>` : ''}${m.reply_to ? `<button type="button" class="reply-chip" data-jump-seq="${m.reply_to}" title="Jump to #${m.reply_to}">↩ #${m.reply_to}</button>` : ''}<span class="faint">${new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
     <div class="body">${long ? `<div class="txt clamp">${linkify(esc(m.text))}</div><button class="more-btn" type="button">Show more (${lines} lines) ▾</button>` : linkify(esc(m.text))}${att ? `<div class="att">${att}</div>` : ''}</div>${reactsHtml(m)}${seenHtml(m)}</div><span class="ts">${new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><div class="tools"><button type="button" class="react-add" data-react-pick="${m.seq}" title="Add reaction">${ICON_REACT}</button><button type="button" class="msg-del" data-del="${m.seq}" title="Delete message">${ICON_TRASH}</button></div>`;
   wrap.dataset.seq = m.seq;
   wrap.dataset.day = new Date(m.time).toDateString();
@@ -1176,21 +1251,24 @@ function memberCard(m) {
   const u = m.usage;
   const meters = u ? [
     meter('Context', u.contextPct, u.contextWindow ? `${ktok(u.contextWindow)} token window` : ''),
-    meter('5-hour', u.session?.used, until(u.session?.resetsAt)),
-    meter('Weekly', u.weekly?.used, until(u.weekly?.resetsAt)),
+    meter('5-hour', u.session?.used, ''),
+    meter('Weekly', u.weekly?.used, ''),
   ].join('') : '';
-  const resets = u ? [u.session?.resetsAt && `5-hour ${until(u.session.resetsAt)}`, u.weekly?.resetsAt && `weekly ${until(u.weekly.resetsAt)}`].filter(Boolean).join(' · ') : '';
+  const resetParts = u ? [
+    u.session?.resetsAt ? `<span data-until="${u.session.resetsAt}" data-prefix="5-hour "></span>` : '',
+    u.weekly?.resetsAt ? `<span data-until="${u.weekly.resetsAt}" data-prefix="weekly "></span>` : '',
+  ].filter(Boolean).join(' · ') : '';
   const doing = m.activity || (m.status === 'working' ? m.lastAction : m.status === 'listening' ? 'waiting for messages' : '');
   return `<div class="member ${m.status} ${m.paused ? 'is-paused' : ''} ${openMembers.has(m.name) ? 'open' : ''}" data-member="${esc(m.name)}">
     <div class="top">${avatar(m.name, m.status)}
       <div style="min-width:0;flex:1"><div class="name" style="color:${colorOf(m.name)}">${esc(m.name)}${m.role === 'lead' ? '<span class="badge">lead</span>' : ''}${m.agent ? '<span class="api-badge" title="Always on: Crewroom calls its API when something concerns it">always on</span>' : ''}${m.rank && (m.rank.manual || (m.rank.title !== 'New' && m.role !== 'lead')) ? `<span class="rank ${m.rank.title}" title="${esc(rankTip(m.rank))}">${m.rank.title}</span>` : ''}${m.paused ? `<span class="badge paused" title="${esc(`by ${m.paused.by}${m.paused.reason ? `: ${m.paused.reason}` : ''}`)}">${m.paused.stopped ? 'stopped' : 'paused'}</span>` : ''}</div>
-      <div class="state ${m.status}">${STATE_LABEL[m.status] || m.status}${m.status === 'working' ? ' <span class="typing"><i></i><i></i><i></i></span>' : ''}${['idle', 'offline', 'away'].includes(m.status) ? ` · ${ago(m.lastSeen)}` : ''} · ${esc(m.app)}</div></div>
+      <div class="state ${m.status}">${STATE_LABEL[m.status] || m.status}${m.status === 'working' ? ' <span class="typing"><i></i><i></i><i></i></span>' : ''}${['idle', 'offline', 'away'].includes(m.status) ? ` · <span data-ago="${m.lastSeen || ''}"></span>` : ''} · ${esc(m.app)}</div></div>
       ${m.unread && m.status !== 'listening' && m.status !== 'working' ? `<span class="unread" title="Messages are waiting for ${esc(m.name)}. If its app can't wake itself, nudge it there.">${m.unread}</span>` : ''}
       <button class="ghost small" data-toggle="${esc(m.name)}" title="Details">${openMembers.has(m.name) ? '▴' : '▾'}</button>
     </div>
     <div class="model">${m.model ? `<b>${esc(m.model)}</b><span class="src ${m.source === 'logs' ? 'logs' : ''}">${m.source === 'logs' ? 'logs' : 'self'}</span>` : '<span class="faint">Model unknown</span>'}</div>
     ${doing ? `<div class="doing" title="${esc(doing)}">${esc(doing)}</div>` : ''}
-    ${meters ? `<div class="meters">${meters}</div>${resets ? `<div class="meter-note">${esc(resets)}</div>` : ''}` : ''}
+    ${meters ? `<div class="meters">${meters}</div>${resetParts ? `<div class="meter-note">${resetParts}</div>` : ''}` : ''}
     ${u?.contextPct >= 75 ? `<div class="ctxwarn"><span>Context ${Math.round(u.contextPct)}% full</span><button class="small" data-fresh="${esc(m.name)}">↻ Fresh chat</button></div>` : ''}
     <div class="more">
       <div class="meta-grid">
@@ -1199,7 +1277,7 @@ function memberCard(m) {
       </div>
       <div>${u ? `${esc(u.source)}${u.tokensIn ? ` · ${ktok(u.tokensIn)} in / ${ktok(u.tokensOut)} out` : ''}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}${u.note ? ` · ${esc(u.note)}` : ''}` : 'App does not expose local usage logs.'}</div>
       ${m.agent ? `<div style="margin-top:4px">API: ${esc(m.agent.provider)} · ${esc(m.agent.model)} · ${m.agent.calls} call${m.agent.calls === 1 ? '' : 's'} · ${ktok(m.agent.tokensIn)} in / ${ktok(m.agent.tokensOut)} out</div>` : ''}
-      <div style="margin-top:4px">${m.traffic.tokensSaved ? `Saved ≈ ${ktok(m.traffic.tokensSaved)} tok · ` : ''}${m.hasCheckpoint ? 'checkpoint saved' : 'no checkpoint'} · ${esc(m.via || '')} · seen ${ago(m.lastSeen)}</div>
+      <div style="margin-top:4px">${m.traffic.tokensSaved ? `Saved ≈ ${ktok(m.traffic.tokensSaved)} tok · ` : ''}${m.hasCheckpoint ? 'checkpoint saved' : 'no checkpoint'} · ${esc(m.via || '')} · seen <span data-ago="${m.lastSeen || ''}"></span></div>
       ${m.capabilities?.length ? `<div class="caps">${m.capabilities.map((c) => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : ''}
       ${m.rank ? `<div style="margin-top:5px">${esc(rankTip(m.rank))}</div>` : ''}
       <div class="row"><span>Rank</span><select class="small" data-rank="${esc(m.name)}">${['auto', 'senior', 'mid', 'junior', 'trainee'].map((r) => `<option value="${r}" ${(m.rank?.manual ? m.rank.title.toLowerCase() : 'auto') === r ? 'selected' : ''}>${r === 'auto' ? `earned (${m.rank?.manual ? 'auto' : m.rank?.title || '—'})` : r}</option>`).join('')}</select></div>
@@ -1216,12 +1294,16 @@ function renderMemory() {
   $('memCount').textContent = state.memory?.length ? state.memory.length : '';
   const groups = [['decision', 'Decisions'], ['preference', 'Preferences'], ['lesson', 'Lessons'], ['todo', 'To do'], ['fact', 'Facts']];
   const line = (e) => `<div class="line row"><span style="flex:1;min-width:0">${esc(e.text)} ${(e.tags || []).filter((t) => t !== 'imported').map((t) => `<span class="faint">#${esc(t)}</span>`).join(' ')} <span class="faint">· ${esc(e.by)}${e.private ? ' · private' : ''}</span></span><button class="small ghost" data-mem-edit="${e.id}" title="Edit">Edit</button><button class="small ghost" data-forget="${e.id}" title="Forget">✕</button></div>`;
-  $('memory').innerHTML = list.length
+  const html = list.length
     ? groups.map(([k, label]) => {
       const items = list.filter((e) => (e.kind || 'fact') === k);
-      return items.length ? `<details class="memgroup" ${q || k !== 'fact' || items.length < 12 ? 'open' : ''}><summary>${label} · ${items.length}</summary>${items.slice(0, 60).map(line).join('')}</details>` : '';
+      return items.length ? `<details class="memgroup" data-group="${k}" ${q || k !== 'fact' || items.length < 12 ? 'open' : ''}><summary>${label} · ${items.length}</summary>${items.slice(0, 60).map(line).join('')}</details>` : '';
     }).join('')
     : `<div class="empty">${q ? 'No match.' : 'Nothing remembered yet. AIs save facts with remember and find them with recall.'}</div>`;
+  const prevOpen = new Map([...$('memory').querySelectorAll('details.memgroup')].map((d) => [d.dataset.group, d.open]));
+  if (setHtml($('memory'), html) && prevOpen.size) {
+    $('memory').querySelectorAll('details.memgroup').forEach((d) => { if (prevOpen.has(d.dataset.group)) d.open = prevOpen.get(d.dataset.group); });
+  }
 }
 
 function render() {
@@ -1229,12 +1311,15 @@ function render() {
   document.title = `${s.name} · Crewroom`;
   $('roomName').textContent = s.name;
   const lead = s.lead;
-  $('leadPill').innerHTML = `<span class="dot ${lead.status}"></span>Lead: ${esc(lead.name || 'none yet')}${lead.name && lead.status === 'away' ? ' · away' : ''}`;
-  $('pauseBtn').textContent = s.paused ? 'Resume' : 'Pause';
+  setHtml($('leadPill'), `<span class="dot ${lead.status}"></span>Lead: ${esc(lead.name || 'none yet')}${lead.name && lead.status === 'away' ? ' · away' : ''}`);
+  setHtml($('pauseBtn'), `${s.paused ? ICON_PLAY : ICON_PAUSE}<span class="btn-lbl">${s.paused ? 'Resume' : 'Pause'}</span>`);
+  $('pauseBtn').title = s.paused ? 'Resume room' : 'Pause room';
+  $('pauseBtn').setAttribute('aria-label', s.paused ? 'Resume room' : 'Pause room');
   $('pausebar').style.display = s.paused ? 'block' : 'none';
   const t = s.links.tunnel;
-  $('publicBtn').innerHTML = `<span class="dot ${t.state === 'custom' ? 'on' : t.state}"></span> Public: ${{ off: 'off', starting: 'starting…', on: 'on', custom: 'on', error: 'error' }[t.state]}`;
-  $('publicBtn').title = t.error || 'Lets cloud AIs (ChatGPT, Claude.ai web) reach this room';
+  const tLabel = { off: 'off', starting: 'starting…', on: 'on', custom: 'on', error: 'error' }[t.state];
+  setHtml($('publicBtn'), `<span class="dot ${t.state === 'custom' ? 'on' : t.state}"></span>${ICON_GLOBE}<span class="btn-lbl">Public: ${tLabel}</span>`);
+  $('publicBtn').title = t.error || `Public link: ${tLabel}. Lets cloud AIs (ChatGPT, Claude.ai web) reach this room`;
 
   // usage warnings
   const warns = [];
@@ -1255,17 +1340,17 @@ function render() {
   const activeCount = members.filter((m) => m.status === 'working' || m.status === 'listening').length;
   $('teamCount').textContent = members.length ? `${activeCount}/${members.length} live` : '';
   if ($('mTeamBadge')) $('mTeamBadge').textContent = members.length ? `${activeCount}/${members.length}` : '';
-  $('members').innerHTML = members.length ? members.map(memberCard).join('') : '<div class="empty">No AI yet. Click <b>Invite AI</b> to bring one in.</div>';
+  setHtml($('members'), members.length ? members.map(memberCard).join('') : '<div class="empty">No AI yet. Click <b>Invite AI</b> to bring one in.</div>');
   const st = s.stats;
-  $('stats').innerHTML = `<div><span class="muted">Messages</span><b>${st.messages}</b></div><div><span class="muted">Room tokens to AIs</span><b>≈ ${ktok(st.tokensSent)}</b></div><div><span class="muted">Saved by focus mode</span><b>≈ ${ktok(st.tokensSaved)}</b></div>`;
+  setHtml($('stats'), `<div><span class="muted">Messages</span><b>${st.messages}</b></div><div><span class="muted">Room tokens to AIs</span><b>≈ ${ktok(st.tokensSent)}</b></div><div><span class="muted">Saved by focus mode</span><b>≈ ${ktok(st.tokensSaved)}</b></div>`);
   if (s.update) {
     $('updatePill').style.display = '';
-    $('updatePill').innerHTML = `<span class="dot listening"></span>Update ${esc(s.update)}`;
+    setHtml($('updatePill'), `<span class="dot listening"></span>Update ${esc(s.update)}`);
     $('updatePill').onclick = () => toast(`Crewroom ${s.update} is out (you have ${s.version}). Run: crewroom update`);
   }
   const chapter = s.chapter || 1;
   $('msgCount').textContent = chapter > 1 ? `${st.inChapter} in ch.${chapter}` : `${st.messages} messages`;
-  $('chapterInfo').innerHTML = chapter > 1 ? `· earlier: ${Array.from({ length: chapter - 1 }, (_, i) => `<a href="${base}/archive/${i + 1}?key=${encodeURIComponent(KEY)}" target="_blank" rel="noopener">${i + 1}</a>`).join(' ')}` : '';
+  setHtml($('chapterInfo'), chapter > 1 ? `· earlier: ${Array.from({ length: chapter - 1 }, (_, i) => `<a href="${base}/archive/${i + 1}?key=${encodeURIComponent(KEY)}" target="_blank" rel="noopener">${i + 1}</a>`).join(' ')}` : '');
   $('chapterBtn').classList.toggle('nudge', st.inChapter > 200);
 
   // working strip
@@ -1273,23 +1358,23 @@ function render() {
   const listening = members.filter((m) => m.status === 'listening');
   const doingOf = (m) => m.activity || m.lastAction || 'working';
   const names = (list) => list.length <= 2 ? list.map((m) => m.name).join(' and ') : `${list.slice(0, -1).map((m) => m.name).join(', ')} and ${list.at(-1).name}`;
-  $('working').innerHTML = [
+  setHtml($('working'), [
     ...(working.length <= 2
       ? working.map((m) => `<span class="w" title="${esc(doingOf(m))}">${avatar(m.name, '', 'sm')}<b>${esc(m.name)}</b> <span class="typing"><i></i><i></i><i></i></span> <span class="faint">${esc(doingOf(m))}</span></span>`)
       : [`<span class="w" title="${esc(working.map((m) => `${m.name}: ${doingOf(m)}`).join('\n'))}"><span class="stack">${working.map((m) => avatar(m.name, '', 'sm')).join('')}</span><span><b>${esc(names(working))}</b> working <span class="typing"><i></i><i></i><i></i></span></span></span>`]),
     listening.length ? `<span class="w faint">${esc(names(listening))} listening</span>` : '',
-  ].join('');
+  ].join(''));
 
   for (const id of ['to', 'taskTo']) {
     const sel = $(id); const cur = sel.value;
-    sel.innerHTML = `<option value="">${id === 'to' ? 'Everyone' : 'Anyone'}</option>` + s.members.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('');
-    sel.value = s.members.some((m) => m.name === cur) ? cur : '';
+    const opts = `<option value="">${id === 'to' ? 'Everyone' : 'Anyone'}</option>` + s.members.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('');
+    if (setHtml(sel, opts)) sel.value = s.members.some((m) => m.name === cur) ? cur : '';
   }
 
   // approvals
   const pendingCmds = s.commands.filter((c) => c.status === 'pending');
   $('approvals').style.display = pendingCmds.length ? 'block' : 'none';
-  $('approvals').innerHTML = pendingCmds.length ? `<h3 style="margin-top:0;color:var(--warn)">Waiting for your OK</h3>` + pendingCmds.map((c) => `<div class="card"><div><b>${esc(c.by)}</b> wants to run:</div><code>${esc(c.command)}</code><div class="faint" style="font-size:11.5px">in ${esc(s.projectRoot)}</div><div class="row" style="margin-top:8px"><button class="small primary" data-approve="${c.id}">Run it</button><button class="small danger" data-deny="${c.id}">Deny</button></div></div>`).join('') : '';
+  setHtml($('approvals'), pendingCmds.length ? `<h3 style="margin-top:0;color:var(--warn)">Waiting for your OK</h3>` + pendingCmds.map((c) => `<div class="card"><div><b>${esc(c.by)}</b> wants to run:</div><code>${esc(c.command)}</code><div class="faint" style="font-size:11.5px">in ${esc(s.projectRoot)}</div><div class="row" style="margin-top:8px"><button class="small primary" data-approve="${c.id}">Run it</button><button class="small danger" data-deny="${c.id}">Deny</button></div></div>`).join('') : '');
 
   // tasks
   const active = s.tasks.filter((t) => !['done', 'cancelled'].includes(t.status));
@@ -1301,38 +1386,44 @@ function render() {
     if (!c && !t.check) return '';
     const stName = c?.status || 'when finished';
     const label = { manual: 'Manual review', passed: '✓ Check passed', failed: '✗ Check failed', running: 'Checking…', 'waiting for approval': 'Check waiting for OK', denied: 'Check denied', skipped: 'Check skipped', interrupted: 'Check interrupted' }[stName] || `Check ${stName}`;
-    return `<div class="chk ${stName.split(' ')[0]}">${label}<code>${esc(c?.command || t.check)}</code>${c?.output ? `<details><summary class="faint">output</summary><div class="diff" style="max-height:200px">${esc(c.output)}</div></details>` : ''}</div>`;
+    return `<div class="chk ${stName.split(' ')[0]}">${label}<code>${esc(c?.command || t.check)}</code>${c?.output ? `<details data-chk-out="${t.id}"><summary class="faint">output</summary><div class="diff" style="max-height:200px">${esc(c.output)}</div></details>` : ''}</div>`;
   };
   const taskCard = (t) => `<div class="card"><div class="row"><span class="st ${t.status}">${TASK_LABEL[t.status] || t.status}</span><span class="faint" style="font-size:11.5px">${t.id} · ${esc(t.kind)}${t.rework ? ` · reworked ${t.rework}×` : ''}</span>${t.review ? `<span class="spacer"></span><span style="font-size:11.5px;color:${t.review.verdict === 'approve' ? 'var(--ok)' : 'var(--warn)'}">${t.review.verdict === 'approve' ? `approved${t.review.rating ? ` ${'★'.repeat(t.review.rating)}` : ''}` : 'changes asked'} · ${esc(t.review.by)}</span>` : ''}</div>
     <div class="t" style="margin-top:4px">${esc(t.title)}</div><div class="muted" style="font-size:12px">${esc(t.from)} → ${esc(t.owner || t.assigned_to)}</div>
     ${t.done_when ? `<div class="dw">Done when: ${esc(t.done_when)}</div>` : ''}${checkLine(t)}${t.result ? `<div class="r">${esc(t.result)}</div>` : ''}
     ${t.changes?.length || t.status === 'done' ? `<div class="acts">${t.changes?.length ? `<button class="small" data-diff="${t.id}" title="${esc(t.changes.map((c) => c.file).join(', '))}">Changes · ${t.changes.length} file${t.changes.length > 1 ? 's' : ''}</button>` : ''}${t.status === 'done' && t.review?.verdict !== 'approve' ? `<button class="small" data-review="${t.id}" data-verdict="approve">✓ Approve</button><button class="small" data-review="${t.id}" data-verdict="changes">↩ Request changes</button>` : ''}</div>` : ''}</div>`;
-  const openDone = document.querySelector('details.done-tasks')?.open;
-  $('tasks').innerHTML = (active.length ? active.map(taskCard).join('') : '<div class="empty">No active tasks.</div>')
-    + (finished.length ? `<details class="done-tasks" ${openDone ? 'open' : ''}><summary>${finished.length} finished</summary>${finished.slice(0, 30).map(taskCard).join('')}</details>` : '');
+  const tasksHtml = (active.length ? active.map(taskCard).join('') : '<div class="empty">No active tasks.</div>')
+    + (finished.length ? `<details class="done-tasks"><summary>${finished.length} finished</summary>${finished.slice(0, 30).map(taskCard).join('')}</details>` : '');
+  const openDone = $('tasks').querySelector('details.done-tasks')?.open;
+  const openOuts = new Set([...$('tasks').querySelectorAll('details[data-chk-out][open]')].map((d) => d.dataset.chkOut));
+  if (setHtml($('tasks'), tasksHtml)) {
+    if (openDone) { const d = $('tasks').querySelector('details.done-tasks'); if (d) d.open = true; }
+    openOuts.forEach((id) => { const d = $('tasks').querySelector(`details[data-chk-out="${id}"]`); if (d) d.open = true; });
+  }
 
   const tb = s.toolbox || [];
   $('toolCount').textContent = tb.length || '';
-  $('toolbox').innerHTML = tb.length ? tb.map((t) => `<div class="line row"><span style="flex:1;min-width:0"><b>${esc(t.name)}</b> <code style="font-size:11.5px">${esc(t.command)}</code>${t.description ? ` <span class="muted">${esc(t.description)}</span>` : ''} <span class="faint">· ${esc(t.by)}</span></span>${t.approved ? '<span class="faint" title="Runs without asking you">✓ approved</span>' : `<button class="small primary" data-tool-approve="${esc(t.name)}" title="Let AIs run it without asking each time">Approve</button>`}<button class="small ghost" data-tool-remove="${esc(t.name)}" title="Remove">✕</button></div>`).join('')
-    : '<div class="empty">No shared commands yet. AIs add useful commands (lint, test, build) here.</div>';
+  setHtml($('toolbox'), tb.length ? tb.map((t) => `<div class="line row"><span style="flex:1;min-width:0"><b>${esc(t.name)}</b> <code style="font-size:11.5px">${esc(t.command)}</code>${t.description ? ` <span class="muted">${esc(t.description)}</span>` : ''} <span class="faint">· ${esc(t.by)}</span></span>${t.approved ? '<span class="faint" title="Runs without asking you">✓ approved</span>' : `<button class="small primary" data-tool-approve="${esc(t.name)}" title="Let AIs run it without asking each time">Approve</button>`}<button class="small ghost" data-tool-remove="${esc(t.name)}" title="Remove">✕</button></div>`).join('')
+    : '<div class="empty">No shared commands yet. AIs add useful commands (lint, test, build) here.</div>');
   if (document.querySelector('#tab-log.on') && Date.now() - lastLedger > 4000) loadLedger();
   $('cFiles').textContent = s.claims.length ? s.claims.length : '';
-  $('claims').innerHTML = s.claims.length ? s.claims.map((c) => `<div class="line row"><b>${esc(c.path)}</b><span class="muted">· ${esc(c.by)}${c.note ? ` · ${esc(c.note)}` : ''}</span><span class="spacer"></span><button class="small" data-release="${esc(c.path)}">free</button></div>`).join('') : '<div class="empty">Nobody is editing a file.</div>';
-  $('assets').innerHTML = s.assets.length ? s.assets.slice(0, 45).map((a) => `<a href="${a.url}" target="_blank" rel="noopener" ${a.mime.startsWith('image/') ? `data-view="${esc(a.url)}" data-name="${esc(a.name)}"` : ''} title="${esc(a.name)} · from ${esc(a.from)}">${a.mime.startsWith('image/') ? `<img src="${a.url}" alt="" loading="lazy">` : `<div class="file">${esc(a.name.split('.').pop())}</div>`}${esc(a.name)}</a>`).join('') : '<div class="empty" style="grid-column:1/-1">Nothing shared yet. Use Upload, or attach files to a message.</div>';
+  setHtml($('claims'), s.claims.length ? s.claims.map((c) => `<div class="line row"><b>${esc(c.path)}</b><span class="muted">· ${esc(c.by)}${c.note ? ` · ${esc(c.note)}` : ''}</span><span class="spacer"></span><button class="small" data-release="${esc(c.path)}">free</button></div>`).join('') : '<div class="empty">Nobody is editing a file.</div>');
+  setHtml($('assets'), s.assets.length ? s.assets.slice(0, 45).map((a) => `<a href="${a.url}" target="_blank" rel="noopener" ${a.mime.startsWith('image/') ? `data-view="${esc(a.url)}" data-name="${esc(a.name)}"` : ''} title="${esc(a.name)} · from ${esc(a.from)}">${a.mime.startsWith('image/') ? `<img src="${a.url}" alt="" loading="lazy">` : `<div class="file">${esc(a.name.split('.').pop())}</div>`}${esc(a.name)}</a>`).join('') : '<div class="empty" style="grid-column:1/-1">Nothing shared yet. Use Upload, or attach files to a message.</div>');
 
   $('summary').textContent = s.summary?.text || 'No summary yet. The lead writes one when the chat gets long so newcomers catch up cheaply.';
   $('summaryMeta').textContent = s.summary ? `by ${s.summary.by} · ${s.summary.messagesSince} messages since` : '';
   $('brief').textContent = s.brief || 'No brief yet: the goal, the stack, who does what.';
   renderMemory();
-  $('notes').innerHTML = s.notes.length ? s.notes.slice().reverse().slice(0, 60).map((n) => `<div class="line ${n.kind}">${n.kind === 'decision' ? '✓ ' : ''}${esc(n.text)} <span class="faint">· ${esc(n.from)}</span></div>`).join('') : '<div class="empty">No notes yet.</div>';
+  setHtml($('notes'), s.notes.length ? s.notes.slice().reverse().slice(0, 60).map((n) => `<div class="line ${n.kind}">${n.kind === 'decision' ? '✓ ' : ''}${esc(n.text)} <span class="faint">· ${esc(n.from)}</span></div>`).join('') : '<div class="empty">No notes yet.</div>');
   const ran = s.commands.filter((c) => c.status !== 'pending');
-  $('commands').innerHTML = ran.length ? ran.map((c) => `<div class="line"><span class="st ${c.status}">${c.status === 'finished' ? `exit ${c.exit_code}` : c.status}</span> <code style="display:inline;padding:1px 5px">${esc(c.command)}</code> <span class="faint">· ${esc(c.by)}</span></div>`).join('') : `<div class="empty">None yet. Setting: ${{ ask: 'ask me first', auto: 'allowed', off: 'never' }[s.settings.commands]}.</div>`;
+  setHtml($('commands'), ran.length ? ran.map((c) => `<div class="line"><span class="st ${c.status}">${c.status === 'finished' ? `exit ${c.exit_code}` : c.status}</span> <code style="display:inline;padding:1px 5px">${esc(c.command)}</code> <span class="faint">· ${esc(c.by)}</span></div>`).join('') : `<div class="empty">None yet. Setting: ${{ ask: 'ask me first', auto: 'allowed', off: 'never' }[s.settings.commands]}.</div>`);
 
   // invite dialog contents
   $('dlgCode').textContent = s.code;
   $('dlgInvite').value = s.links.invite;
   $('dlgPublic').style.display = s.links.public_mcp ? 'block' : 'none';
   $('dlgPublicMcp').value = s.links.public_mcp || '';
+  refreshTimes();
 }
 
 // ---------------- actions ----------------
@@ -1347,7 +1438,7 @@ $('composer').addEventListener('submit', async (e) => {
   try {
     ids = await Promise.all(files.map((p) => uploadSilently(p.file)));
   } catch (err) {
-    alert(err.message);
+    toast(err.message, true);
     return;
   }
   const text = typed || files.map((p) => `📎 ${p.file.name}`).join('\n');
@@ -1370,10 +1461,10 @@ function warnNotListening(text, to) {
   toast(`${away.map((m) => m.name).join(', ')} ${away.length > 1 ? "aren't" : "isn't"} listening right now (last contact ${away.map((m) => ago(m.lastSeen)).join(', ')}). ${away.length > 1 ? 'They' : 'It'} will see this on the next check; to wake ${away.length > 1 ? 'them' : 'it'} now, nudge ${away.length > 1 ? 'them' : 'it'} in ${away.length > 1 ? 'their apps' : `${away[0].app}`} ("check the room").`);
 }
 let toastTimer = null;
-function toast(text) {
+function toast(text, isErr = false) {
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div');
-  t.className = 'toast';
+  t.className = isErr ? 'toast bad' : 'toast';
   t.textContent = text;
   t.onclick = () => t.remove();
   document.body.appendChild(t);
@@ -1474,7 +1565,7 @@ async function loadLedger() {
 $('logSearch').addEventListener('input', loadLedger);
 $('toolAddBtn').onclick = () => editText('Add a shared tool', 'name: command, e.g. "lint: npm run lint". Tools you add are approved: AIs and checks can run them without asking you.', '', (v) => {
   const m = v.match(/^\s*([\w.-]+)\s*:\s*(.+)$/s);
-  if (!m) return alert('Write it as name: command');
+  if (!m) return toast('Write it as name: command', true);
   act('toolbox', { action: 'add', name: m[1], command: m[2].trim() });
 }, 'Add');
 document.addEventListener('change', (e) => {
@@ -1485,9 +1576,21 @@ $('memAddBtn').onclick = () => editText('Remember', 'A short fact, decision or p
 $('memImportBtn').onclick = () => editText('Import memories', 'Paste a memory file, e.g. your lead AI\'s notes about the project. Each bullet or line becomes one memory; # headings become tags; duplicates are merged.', '', async (v) => {
   if (!v.trim()) return;
   const r = await act('import_memory', { text: v });
-  alert(`Added ${r.added} memories${r.merged ? `, ${r.merged} were already known` : ''}${r.skipped ? `, ${r.skipped} lines skipped` : ''}.`);
+  toast(`Added ${r.added} memories${r.merged ? `, ${r.merged} were already known` : ''}${r.skipped ? `, ${r.skipped} lines skipped` : ''}.`);
 }, 'Import');
 $('feed').addEventListener('click', (e) => {
+  const jump = e.target.closest('[data-jump-seq]');
+  if (jump) {
+    const seq = jump.dataset.jumpSeq;
+    const target = document.querySelector(`#feed .msg[data-seq="${CSS.escape(seq)}"]`);
+    if (!target) { toast(`Message #${seq} is not in the current view.`); return; }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('flash');
+    void target.offsetWidth;
+    target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1600);
+    return;
+  }
   const more = e.target.closest('.more-btn');
   if (more) {
     const txt = more.previousElementSibling;
@@ -1500,15 +1603,15 @@ $('feed').addEventListener('click', (e) => {
   if (w && w.textContent !== 'You') insertMention(w.textContent);
 });
 $('pauseBtn').onclick = () => act('pause', { paused: !state.paused });
-async function refreshPrompt() {
+async function loadInviteText() {
   const params = new URLSearchParams({ key: KEY, role: $('invRole').value });
   if ($('invName').value.trim()) params.set('name', $('invName').value.trim());
   $('invPrompt').value = await fetch(`${base}/prompt?${params}`).then((r) => r.text());
 }
-$('inviteBtn').onclick = () => { refreshPrompt(); $('inviteDlg').showModal(); };
-$('invName').addEventListener('input', refreshPrompt);
-$('invRole').addEventListener('change', refreshPrompt);
-document.querySelectorAll('[data-pick-name]').forEach((b) => b.onclick = () => { $('invName').value = b.dataset.pickName; refreshPrompt(); });
+$('inviteBtn').onclick = () => { loadInviteText(); $('inviteDlg').showModal(); };
+$('invName').addEventListener('input', loadInviteText);
+$('invRole').addEventListener('change', loadInviteText);
+document.querySelectorAll('[data-pick-name]').forEach((b) => b.onclick = () => { $('invName').value = b.dataset.pickName; loadInviteText(); });
 $('copyPrompt').onclick = async () => {
   $('invPrompt').select();
   try { await navigator.clipboard.writeText($('invPrompt').value); } catch { document.execCommand('copy'); }
@@ -1517,7 +1620,11 @@ $('copyPrompt').onclick = async () => {
 };
 $('publicBtn').onclick = async () => {
   const on = !['on', 'custom', 'starting'].includes(state.links.tunnel.state);
-  if (on && !confirm('Create a public link so cloud AIs (ChatGPT, Claude.ai web) can reach your rooms?\n\nAnyone who has the full link can join, so share it only with your AI apps. The first time, this downloads cloudflared (~20 MB).')) return;
+  if (on && !await askModal({
+    title: 'Turn on public link?',
+    message: 'Cloud AIs (ChatGPT, Claude.ai web) will be able to reach your rooms.\n\nAnyone who has the full link can join, so share it only with your AI apps. The first time, this downloads cloudflared (~20 MB).',
+    okLabel: 'Turn on',
+  })) return;
   await post(`${base}/tunnel`, { on });
 };
 function editText(title, hint, value, save, okLabel = 'Save') {
@@ -1565,6 +1672,15 @@ $('settingsDlg').addEventListener('close', () => {
     humanName: $('setName').value.trim(), idle: $('setIdle').value, rules: $('setRules').value, knowledge: $('setKnowledge').value.split(',').map((x) => x.trim()).filter(Boolean),
   });
 });
+$('stopRoomBtn').onclick = async () => {
+  $('settingsDlg').close();
+  if (!await askModal({ title: 'Stop this room?', message: 'Stop this room? AIs are disconnected until you run crewroom start.', okLabel: 'Stop room', danger: true })) return;
+  const res = await fetch(`${base}/stop`, { method: 'POST', headers: { 'x-admin-key': KEY } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(data.error || res.statusText, true); return; }
+  eventSource?.close();
+  location.href = '/';
+};
 $('newTaskBtn').onclick = () => { $('taskForm').reset(); $('taskDlg').showModal(); };
 $('taskDlg').addEventListener('close', () => {
   if ($('taskDlg').returnValue !== 'ok' || !$('taskTitle').value.trim()) return;
@@ -1589,45 +1705,80 @@ $('older').onclick = async () => {
   renderFeed(false);
   feed.scrollTop = feed.scrollHeight - h;
 };
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   if (!e.target.closest('.react-pick, .react-add')) document.querySelector('.react-pick')?.remove();
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.copy) { const i = $(b.dataset.copy); i.select(); navigator.clipboard?.writeText(i.value); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); }
   if (b.dataset.toggle) { const n = b.dataset.toggle; openMembers.has(n) ? openMembers.delete(n) : openMembers.add(n); render(); }
   if (b.dataset.focus) act('set_focus', { mode: b.dataset.focus, name: b.dataset.name });
   if (b.dataset.lead) act('set_lead', { name: b.dataset.lead });
-  if (b.dataset.kick && confirm(`Remove ${b.dataset.kick} from the room?`)) act('kick', { name: b.dataset.kick });
+  if (b.dataset.kick) {
+    if (await askModal({ title: `Remove ${b.dataset.kick}?`, message: 'They will be disconnected from the room.', okLabel: 'Remove', danger: true })) act('kick', { name: b.dataset.kick });
+    return;
+  }
   if (b.dataset.control) {
     const verb = b.dataset.control;
-    const reason = verb === 'resume' ? '' : prompt(`${verb === 'stop' ? 'Stop' : 'Pause'} ${b.dataset.name}. Reason (shown to it, optional):`, '');
+    const reason = verb === 'resume' ? '' : await askModal({
+      title: `${verb === 'stop' ? 'Stop' : 'Pause'} ${b.dataset.name}`,
+      message: 'Reason (shown to the member, optional):',
+      input: true,
+      placeholder: 'Optional reason…',
+      okLabel: verb === 'stop' ? 'Stop' : 'Pause',
+      danger: verb === 'stop',
+    });
     if (reason !== null) act('control_member', { name: b.dataset.name, action: verb, reason: reason || undefined });
+    return;
   }
-  if (b.dataset.forget && confirm('Forget this memory?')) act('forget', { id: b.dataset.forget });
+  if (b.dataset.forget) {
+    if (await askModal({ title: 'Forget this memory?', message: 'This removes the entry from shared room memory.', okLabel: 'Forget', danger: true })) act('forget', { id: b.dataset.forget });
+    return;
+  }
   if (b.dataset.memEdit) {
-    const e = state.memory.find((x) => x.id === b.dataset.memEdit);
-    editText('Edit memory', `${e.id} · by ${e.by}`, e.text, (v) => v.trim() && act('edit_memory', { id: e.id, text: v.trim() }));
+    const e2 = state.memory.find((x) => x.id === b.dataset.memEdit);
+    editText('Edit memory', `${e2.id} · by ${e2.by}`, e2.text, (v) => v.trim() && act('edit_memory', { id: e2.id, text: v.trim() }));
   }
   if (b.dataset.mention) { document.body.dataset.pane = 'chat'; document.querySelectorAll('[data-pane-btn]').forEach((x) => x.classList.toggle('on', x.dataset.paneBtn === 'chat')); insertMention(b.dataset.mention); }
   if (b.dataset.dm) { document.body.dataset.pane = 'chat'; document.querySelectorAll('[data-pane-btn]').forEach((x) => x.classList.toggle('on', x.dataset.paneBtn === 'chat')); $('to').value = b.dataset.dm; $('text').focus(); }
   if (b.dataset.fresh) openFresh(b.dataset.fresh);
   if (b.dataset.diff) openDiff(b.dataset.diff);
   if (b.dataset.unpend !== undefined) { pending.splice(Number(b.dataset.unpend), 1); renderTray(); return; }
-  if (b.dataset.del && confirm('Delete this message for everyone? (AIs that already read it keep their copy.)')) act('delete_message', { seq: Number(b.dataset.del) });
+  if (b.dataset.del) {
+    if (await askModal({ title: 'Delete this message?', message: 'Deletes for everyone. AIs that already read it keep their copy.', okLabel: 'Delete', danger: true })) act('delete_message', { seq: Number(b.dataset.del) });
+    return;
+  }
   if (b.dataset.merge) {
-    const into = prompt(`Merge ${b.dataset.merge} into which member? Its tasks, claims and messages move there and ${b.dataset.merge} is removed.`, '');
-    if (into) act('merge_member', { from: b.dataset.merge, into: into.trim() });
+    const into = await askModal({
+      title: `Merge ${b.dataset.merge}`,
+      message: `Into which member? Its tasks, claims and messages move there and ${b.dataset.merge} is removed.`,
+      input: true,
+      placeholder: 'Target member name',
+      okLabel: 'Merge',
+    });
+    if (into && into.trim()) act('merge_member', { from: b.dataset.merge, into: into.trim() });
+    return;
   }
   if (b.dataset.review) {
     const verdict = b.dataset.verdict;
     if (verdict === 'approve') {
-      const stars = prompt(`Approve ${b.dataset.review}. Rating 1-5 (optional):`, '5');
+      const stars = await askModal({
+        title: `Approve ${b.dataset.review}`,
+        message: 'Rating 1–5 (optional):',
+        input: true,
+        value: '5',
+        placeholder: '1–5',
+        okLabel: 'Approve',
+      });
       if (stars !== null) act('review_task', { task_id: b.dataset.review, verdict, rating: Number(stars) || undefined });
     } else {
       editText(`Request changes on ${b.dataset.review}`, 'What needs fixing? The task goes back to whoever did it, with your note.', '', (v) => v.trim() && act('review_task', { task_id: b.dataset.review, verdict, note: v.trim() }), 'Send back');
     }
+    return;
   }
   if (b.dataset.toolApprove) act('approve_tool', { name: b.dataset.toolApprove });
-  if (b.dataset.toolRemove && confirm(`Remove the tool "${b.dataset.toolRemove}"?`)) act('toolbox', { action: 'remove', name: b.dataset.toolRemove });
+  if (b.dataset.toolRemove) {
+    if (await askModal({ title: `Remove tool "${b.dataset.toolRemove}"?`, message: 'It will no longer be available in the shared toolbox.', okLabel: 'Remove', danger: true })) act('toolbox', { action: 'remove', name: b.dataset.toolRemove });
+    return;
+  }
   if (b.dataset.reactPick) {
     document.querySelector('.react-pick')?.remove();
     b.closest('.msg').insertAdjacentHTML('beforeend', `<div class="react-pick">${REACTS.map((e) => `<button type="button" data-react="${e}" data-seq="${b.dataset.reactPick}">${e}</button>`).join('')}</div>`);
@@ -1667,7 +1818,7 @@ async function uploadSilently(file) {
 async function upload(files) {
   for (const f of files) {
     const res = await fetch(`${base}/upload?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'x-admin-key': KEY, 'content-type': f.type || 'application/octet-stream' }, body: f });
-    if (!res.ok) alert((await res.json().catch(() => ({}))).error || 'Upload failed');
+    if (!res.ok) toast((await res.json().catch(() => ({}))).error || 'Upload failed', true);
   }
 }
 $('uploadBtn').onclick = () => { $('fileInput').dataset.mode = 'share'; $('fileInput').click(); };
@@ -1709,7 +1860,7 @@ $('agentDlg').addEventListener('close', async () => {
   if ($('agentDlg').returnValue !== 'ok') return;
   const res = await fetch(`${base}/agents`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-key': KEY }, body: JSON.stringify({ provider: $('agProvider').value, name: $('agName').value.trim(), model: $('agModel').value.trim(), baseUrl: $('agUrl').value.trim(), apiKey: $('agKey').value.trim(), capabilities: $('agCaps').value.trim() }) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { alert(data.error || 'Could not add it'); return; }
+  if (!res.ok) { toast(data.error || 'Could not add it', true); return; }
   toast(`${data.name} is in the room and always on. Mention it or give it a task.`);
 });
 let dragDepth = 0;
@@ -1722,7 +1873,7 @@ let stickToBottom = true;
 $('feed').addEventListener('scroll', () => { const f = $('feed'); stickToBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 90; });
 $('feed').addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && stickToBottom) $('feed').scrollTop = $('feed').scrollHeight; }, true);
 if (matchMedia('(max-width: 640px)').matches) $('text').placeholder = 'Message…';
-setInterval(() => state && render(), 15000);
+setInterval(refreshTimes, 15000);
 connect();
 </script>
 </body>

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CLI_PATH, identityPath } from '../src/util.js';
-import { ensureHub, runningHub, hubApi, findProjectRoot } from '../src/client.js';
+import { ensureHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
 const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force']);
@@ -109,23 +109,25 @@ function die(msg) {
 // ---------------- room connection for agent commands ----------------
 
 async function roomConnection(flags) {
-  const invite = flags.url || process.env.CREWROOM_URL;
+  const roomCode = normalizeCode(flags.room);
+  if (flags.room && !roomCode) die('--room must be a room code like ABCD-EFGH-JKLM.');
+  const invite = flags.url || (!roomCode && process.env.CREWROOM_URL);
   if (invite) {
     const m = String(invite).match(/^(https?:\/\/[^/]+)\/r\/([^/]+)/);
-    if (!m) die('--url must be an invite link like http://127.0.0.1:7777/r/ABCD-EFGH-JKLM/join');
-    return { base: `${m[1]}/r/${normalizeCode(m[2])}`, code: normalizeCode(m[2]) };
+    const code = m && normalizeCode(m[2]);
+    if (!code) die('--url must be an invite link like http://127.0.0.1:7777/r/ABCD-EFGH-JKLM/join');
+    if (roomCode && roomCode !== code) die('--room does not match --url. Use the same room for both.');
+    return { base: `${m[1]}/r/${code}`, code };
   }
   // An explicit room, so a command run from another folder never lands in that folder's room.
-  if (flags.room) {
-    const code = normalizeCode(flags.room);
-    if (!code) die('--room must be a room code like ABCD-EFGH-JKLM.');
+  if (roomCode) {
     const hub = await ensureHub();
-    return { base: `http://127.0.0.1:${hub.port}/r/${code}`, code, hub };
+    return { base: `http://127.0.0.1:${hub.port}/r/${roomCode}`, code: roomCode, hub };
   }
   const root = findProjectRoot();
   if (!root) die('No room in this folder. Run "crewroom start" here first, or pass --room <code> (or --url <invite link>).');
   const hub = await ensureHub();
-  const links = await hubApi(hub, 'rooms', { projectRoot: root });
+  const links = await runningRoomLinks(hub, root);
   return { base: `http://127.0.0.1:${hub.port}/r/${links.code}`, code: links.code, root, hub, links };
 }
 
@@ -204,7 +206,9 @@ async function cmdLinks(flags, { open = false } = {}) {
   const root = findProjectRoot();
   if (!root) die('No room in this folder. Run "crewroom start" first.');
   const hub = await ensureHub();
-  const links = await hubApi(hub, 'rooms', { projectRoot: root });
+  const links = open
+    ? await hubApi(hub, 'rooms', { projectRoot: root })
+    : await runningRoomLinks(hub, root);
   if (open) {
     openInBrowser(links.dashboard);
     return console.log(`Opening ${links.dashboard}`);
@@ -400,7 +404,7 @@ async function main() {
       const root = findProjectRoot();
       if (!root) die('No room in this folder. Run "crewroom start" first.');
       const hub = await ensureHub();
-      const links = await hubApi(hub, 'rooms', { projectRoot: root });
+      const links = await runningRoomLinks(hub, root);
       const params = new URLSearchParams({ key: new URL(links.dashboard).searchParams.get('key'), role: flags.lead ? 'lead' : 'member' });
       if (flags.name || pos[0]) params.set('name', flags.name || pos[0]);
       if (flags.resume) params.set('resume', '1');

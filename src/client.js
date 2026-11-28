@@ -68,6 +68,14 @@ export async function hubApi(info, pathname, body, method = 'POST') {
   return data;
 }
 
+/** Get the links for an already running room without reopening a stopped project. */
+export async function runningRoomLinks(info, projectRoot) {
+  const { rooms } = await hubApi(info, 'rooms', undefined, 'GET');
+  const links = rooms.find(({ project }) => path.relative(projectRoot, project) === '');
+  if (!links) throw new Error('The room is stopped. Ask the human to run "crewroom start" in the project folder.');
+  return links;
+}
+
 /** Find the project folder that has a room (walking up from cwd). */
 export function findProjectRoot(start = process.cwd()) {
   let dir = path.resolve(start);
