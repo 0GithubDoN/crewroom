@@ -338,9 +338,10 @@ export class Room extends EventEmitter {
     const cr = t.checkResult;
     const check = cr?.status === 'manual' ? '\nNeeds manual verification: check it by hand, then approve or request changes.' : cr ? `\n${cr.status === 'passed' ? `✓ Check passed: \`${cr.command}\` (${Math.round((cr.durationMs || 0) / 100) / 10}s)` : `Check \`${cr.command}\`: ${cr.status}${cr.note ? ` (${cr.note})` : ''}`}` : '';
     const changed = t.changes?.length ? `\nChanged: ${t.changes.map((x) => (x.added !== undefined ? `${x.file} (+${x.added} −${x.removed})` : `${x.file} (${x.note})`)).join(', ')}` : '';
+    const alsoChanged = t.alsoChanged?.length ? `\nAlso changed (not by this task): ${t.alsoChanged.join(', ')}` : '';
     this._addMessage({
       from: owner.id, to: t.from === owner.id ? null : t.from, kind: 'result', taskId: t.id, attachments: t.attachments,
-      text: `[${t.id} ${t.status}] ${t.title}${t.result ? `\n${t.result}` : ''}${changed}${check}${t.status === 'done' && t.from !== owner.id ? '\n(Review it: update_task review, verdict approve or changes.)' : ''}`,
+      text: `[${t.id} ${t.status}] ${t.title}${t.result ? `\n${t.result}` : ''}${changed}${alsoChanged}${check}${t.status === 'done' && t.from !== owner.id ? '\n(Review it: update_task review, verdict approve or changes.)' : ''}`,
     });
   }
 
@@ -662,6 +663,42 @@ export class Room extends EventEmitter {
     return t;
   }
 
+  _announceTask(t, from, notice) {
+    const who = t.to ? this._nameOf(t.to) : 'anyone';
+    const lines = [`[${t.id} · ${t.kind} for ${who}] ${t.title}`, notice, t.details];
+    if (t.files?.length) lines.push(`Files: ${t.files.join(', ')}`);
+    if (t.doneWhen) lines.push(`Done when: ${t.doneWhen}`);
+    if (t.check) lines.push(/^(manual|lead)$/i.test(t.check)
+      ? `Check: ${this._nameOf(t.from)} verifies it by hand; say exactly how to verify it.`
+      : `Check: \`${this.s.toolbox?.[t.check]?.command || t.check}\` runs automatically when you finish.`);
+    if (t.to && ['Junior', 'Trainee'].includes(this._rankOf(this.s.members[t.to] || {}).title)) {
+      lines.push('Follow the steps exactly, change only the files listed, and ask before guessing.');
+    }
+    this._addMessage({ from, to: t.to, kind: 'task', taskId: t.id, text: lines.filter(Boolean).join('\n') });
+  }
+
+  _taskFileScope(t) {
+    const claimedPaths = [];
+    const excludedPaths = new Set(t.excludedPathsAtStart);
+    for (const [file, claim] of Object.entries(this.s.claims)) {
+      if (claimConflictsWithTask(claim, t)) excludedPaths.add(file);
+      else if (claim.taskId === t.id) claimedPaths.push(file);
+    }
+    const entries = this.ledger.entries;
+    const start = entries.findLastIndex((e) => e.type === 'task.taken' && e.task === t.id);
+    const tracked = new Map();
+    for (const entry of entries.slice(start + 1)) {
+      if (entry.ts < t.startedAt || !['file', 'file.claimed', 'task.taken'].includes(entry.type)) continue;
+      for (const file of entry.files || []) {
+        if (entry.who !== t.owner || (entry.task && entry.task !== t.id)) excludedPaths.add(file);
+        else if (entry.type === 'file' && !tracked.has(file)) {
+          tracked.set(file, entry.backup ? path.join(this.historyDir, path.basename(entry.backup)) : entry.backup);
+        }
+      }
+    }
+    return { claimedPaths, excludedPaths: [...excludedPaths], tracked };
+  }
+
   _taskInfo(t) {
     return {
       id: t.id,
@@ -680,6 +717,7 @@ export class Room extends EventEmitter {
       check_result: t.checkResult ? compact({ status: t.checkResult.status, command: t.checkResult.command, exit_code: t.checkResult.exitCode, output: t.checkResult.status === 'failed' ? t.checkResult.output : undefined }) : undefined,
       difficulty: t.difficulty || undefined,
       changes: t.changes?.length ? t.changes : undefined,
+      also_changed: t.alsoChanged?.length ? t.alsoChanged : undefined,
       review: t.review ? compact({ verdict: t.review.verdict, by: this._nameOf(t.review.by), rating: t.review.rating, note: t.review.note }) : undefined,
       rework: t.changesRequested || (t.checks || []).filter((c) => !c.passed).length || undefined,
       created: new Date(t.createdAt).toISOString(),
@@ -772,13 +810,16 @@ export class Room extends EventEmitter {
   }
 
   _backup(abs, rel, member) {
-    if (!fs.existsSync(abs)) return;
+    if (!fs.existsSync(abs)) {
+      this._log('file', member?.id, `created ${rel}`, { files: [rel], backup: null });
+      return;
+    }
     // Timestamp plus a counter: two backups in the same millisecond must not share a name.
     backupSeq = (backupSeq + 1) % 1_000_000;
     const stamp = `${now()}-${String(backupSeq).padStart(6, '0')}`;
     const dest = path.join(this.historyDir, `${stamp}__${(member?.id || 'x').replace(/[^\w-]/g, '')}__${rel.replace(/[/\\]/g, '~')}`);
     fs.copyFileSync(abs, dest);
-    this._log('file', member?.id, `changed ${rel}`, { files: [rel] });
+    this._log('file', member?.id, `changed ${rel}`, { files: [rel], backup: path.basename(dest) });
   }
 
   _history(rel) {
@@ -1503,10 +1544,7 @@ const ACTIONS = {
       };
       this.s.tasks[t.id] = t;
       const who = target ? this._nameOf(target) : 'anyone';
-      this._addMessage({
-        from: actor.id, to: target, kind: 'task', taskId: t.id,
-        text: `[${t.id} · ${t.kind} for ${who}] ${t.title}${t.details ? `\n${t.details}` : ''}${t.files.length ? `\nFiles: ${t.files.join(', ')}` : ''}${t.doneWhen ? `\nDone when: ${t.doneWhen}` : ''}${t.check ? (/^(manual|lead)$/i.test(t.check) ? `\nCheck: ${this._nameOf(actor.id)} verifies it by hand; say exactly how to verify it.` : `\nCheck: \`${this.s.toolbox?.[t.check]?.command || t.check}\` runs automatically when you finish.`) : ''}${target && ['Junior', 'Trainee'].includes(this._rankOf(this.s.members[target] || {}).title) ? '\nFollow the steps exactly, change only the files listed, and ask before guessing.' : ''}`,
-      });
+      this._announceTask(t, actor.id);
       this._log('task.created', actor.id, `asked ${who}: ${t.title}`, { task: t.id, files: t.files });
       return t;
     });
@@ -1532,6 +1570,30 @@ const ACTIONS = {
     return { task: this._taskInfo(t) };
   },
 
+  reassign_task(actor, { task_id, to }) {
+    if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can reassign tasks.', 403);
+    const t = this._task(task_id);
+    if (!isWork(t.status)) throw new RoomError(`${t.id} is ${t.status} and cannot be reassigned.`, 409);
+    const member = this.memberByName(to);
+    if (!member) throw new RoomError(`No member named "${to}".`, 404);
+    const previous = t.owner || t.to;
+    if (previous === member.id) return { task: this._taskInfo(t) };
+
+    for (const [file, claim] of Object.entries(this.s.claims)) {
+      if (claim.taskId === t.id && claim.memberId === previous) delete this.s.claims[file];
+    }
+    Object.assign(t, { to: member.id, owner: member.id, status: 'assigned', updatedAt: now() });
+    delete t.startedAt;
+    delete t.excludedPathsAtStart;
+    const origin = previous ? this._nameOf(previous) : 'the open queue';
+    this._log('task.reassigned', actor.id, `reassigned ${t.id} from ${origin} to ${member.name}: ${t.title}`, { task: t.id });
+    if (previous && previous !== HUMAN_ID) {
+      this._addMessage({ from: actor.id, to: previous, kind: 'task', taskId: t.id, text: `[${t.id} reassigned to ${member.name}] ${t.title}\nStop work on this task.` });
+    }
+    this._announceTask(t, actor.id, `Reassigned from ${origin}.`);
+    return { task: this._taskInfo(t) };
+  },
+
   take_task(actor, { task_id, activity }) {
     const t = this._task(task_id);
     if (['done', 'cancelled'].includes(t.status)) throw new RoomError(`${t.id} is already ${t.status}.`);
@@ -1545,19 +1607,22 @@ const ACTIONS = {
     try {
       snapshotTask(this.projectRoot, this.dataDir, t);
     } catch {}
-    this._log('task.taken', actor.id, `took ${t.id}: ${t.title}`, { task: t.id });
     // The task's files are reserved for whoever does it, so nobody else edits them meanwhile.
     const reserved = [];
     const busy = [];
     for (const f of t.files || []) {
       const c = this.s.claims[f];
-      if (c && c.memberId !== actor.id) busy.push(`${f} (${this._nameOf(c.memberId)})`);
+      if (c && claimConflictsWithTask(c, t)) busy.push(`${f} (${this._nameOf(c.memberId)}${c.taskId ? `, ${c.taskId}` : ''})`);
       else if (actor.id !== HUMAN_ID) {
         this.s.claims[f] = { memberId: actor.id, ts: now(), note: t.id, taskId: t.id };
         reserved.push(f);
       }
     }
     this._system(`${this._nameOf(actor.id)} is working on ${t.id}: ${t.title}${reserved.length ? ` (editing ${reserved.join(', ')})` : ''}`, null, { quiet: true });
+    t.excludedPathsAtStart = Object.entries(this.s.claims)
+      .filter(([, claim]) => claimConflictsWithTask(claim, t))
+      .map(([file]) => file);
+    this._log('task.taken', actor.id, `took ${t.id}: ${t.title}`, { task: t.id, files: reserved });
     // An open task was seen only as a title, so the taker gets the instructions; no result/history.
     const { result: _r, review: _v, changes: _c, created: _cr, updated: _u, ...brief } = this._taskInfo(t);
     return compact({
@@ -1579,12 +1644,16 @@ const ACTIONS = {
     t.attachments = toList(attachments).filter((id) => this.s.assets[id]);
     t.owner ||= actor.id;
     t.updatedAt = now();
-    for (const f of t.files || []) if (this.s.claims[f] && (this.s.claims[f].memberId === actor.id || this.s.claims[f].taskId === t.id)) delete this.s.claims[f];
     // What changed while it was being done, for the reviewer.
     if (status === 'done' && t.startedAt) {
       try {
-        t.changes = diffTask(this.projectRoot, this.dataDir, t).changes;
+        const { changes, alsoChanged } = diffTask(this.projectRoot, this.dataDir, t, this._taskFileScope(t));
+        t.changes = changes;
+        t.alsoChanged = alsoChanged;
       } catch {}
+    }
+    for (const [file, claim] of Object.entries(this.s.claims)) {
+      if (claim.taskId === t.id || (!claim.taskId && claim.memberId === actor.id && t.files?.includes(file))) delete this.s.claims[file];
     }
     this._log(`task.${status}`, actor.id, `${status === 'done' ? 'finished' : status} ${t.id}: ${t.title}`, { task: t.id, files: t.changes?.map((c) => c.file) });
     const owner = this.s.members[t.owner] || actor;
@@ -1643,8 +1712,9 @@ const ACTIONS = {
   task_diff(_actor, { task_id }) {
     const t = this._task(task_id);
     const d = savedDiff(this.dataDir, t.id);
-    if (!d) return { task: t.id, changes: t.changes || [], diff: t.changes?.length ? '(no text diff: see changes)' : 'No changes were recorded for this task.' };
-    return { task: t.id, changes: t.changes || [], diff: d.length > 30_000 ? `${d.slice(0, 30_000)}\n… (cut; the human can see the whole diff on the dashboard)` : d };
+    const info = compact({ task: t.id, changes: t.changes || [], also_changed: t.alsoChanged });
+    if (!d) return { ...info, diff: t.changes?.length ? '(no text diff: see changes)' : 'No changes were recorded for this task.' };
+    return { ...info, diff: d.length > 30_000 ? `${d.slice(0, 30_000)}\n… (cut; the human can see the whole diff on the dashboard)` : d };
   },
 
   /** Lead or human: set a member's rank by hand ("auto" goes back to the earned one). */
@@ -1728,6 +1798,11 @@ const ACTIONS = {
 
   claim_file(actor, { path: p, paths, note }) {
     if (!p && !paths) return { claims: Object.entries(this.s.claims).map(([f, c]) => `${f}: ${this._nameOf(c.memberId)}${c.note ? ` (${c.note})` : ''}`) };
+    const setClaim = (rel) => {
+      const prior = this.s.claims[rel];
+      const taskId = prior?.memberId === actor.id ? prior.taskId : undefined;
+      this.s.claims[rel] = { memberId: actor.id, ts: now(), note: note ? String(note).slice(0, 200) : '', taskId };
+    };
     if (paths || /[*?]/.test(String(p))) {
       const files = this._expandPaths(paths || p);
       if (!files.length) throw new RoomError('No project files match.');
@@ -1736,16 +1811,18 @@ const ACTIONS = {
       for (const rel of files) {
         const c = this.s.claims[rel];
         if (c && c.memberId !== actor.id && actor.id !== HUMAN_ID) { busy.push(`${rel} (${this._nameOf(c.memberId)})`); continue; }
-        this.s.claims[rel] = { memberId: actor.id, ts: now(), note: note ? String(note).slice(0, 200) : '' };
+        setClaim(rel);
         claimed.push(rel);
       }
+      if (claimed.length) this._log('file.claimed', actor.id, `claimed ${claimed.join(', ')}`, { files: claimed });
       if (claimed.length) this._system(`${this._nameOf(actor.id)} is editing ${claimed.length} file(s)${note ? ` (${note})` : ''}: ${claimed.slice(0, 8).join(', ')}${claimed.length > 8 ? '…' : ''}.`, null, { quiet: true });
       this._changed('claim');
       return compact({ claimed, busy: busy.length ? busy : undefined, note: busy.length ? 'Some files are being edited by others: coordinate before touching them.' : 'Release them with release when you are done.' });
     }
     const { rel } = this.safePath(p);
     this._checkClaim(actor, rel);
-    this.s.claims[rel] = { memberId: actor.id, ts: now(), note: note ? String(note).slice(0, 200) : '' };
+    setClaim(rel);
+    this._log('file.claimed', actor.id, `claimed ${rel}`, { files: [rel] });
     this._system(`${this._nameOf(actor.id)} is editing ${rel}${note ? ` (${note})` : ''}.`, null, { quiet: true });
     return { claimed: rel, note: 'Release it with release_file when you are done.' };
   },
@@ -2249,6 +2326,10 @@ export const RULES = [
 
 function isTeamChat(m, team = m.team) {
   return m.kind === 'chat' && m.from !== HUMAN_ID && m.from !== 'system' && m.to !== HUMAN_ID && (team === true || m.to != null);
+}
+
+function claimConflictsWithTask(claim, task) {
+  return claim.memberId !== task.owner || (claim.taskId && claim.taskId !== task.id);
 }
 
 /** Statuses where the task needs its doer; "checking" and the like are waiting, not work. */

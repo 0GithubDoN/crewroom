@@ -14,102 +14,133 @@
 })();
 </script>
 <style>
-  /* ---------------- Design tokens (flat, architectural, zero blur/haze) ---------------- */
+  /* ---------------- Crew Table Design Tokens (flat, architectural, zero gradients) ---------------- */
   :root, :root[data-theme="light"] {
     color-scheme: light;
-    --bg: #FAFAFA;
+    --floor: #F3F2EE;
+    --floor-dot: #DFDDD6;
+    --table: #FFFFFF;
+    --table-inner: #FAF9F6;
+    --table-border: #D9D5CC;
+    --bg: #F6F5F1;
     --surface: #FFFFFF;
-    --surface-2: #F4F4F5;
-    --surface-hover: #EFEFF1;
-    --border: #E4E4E7;
-    --border-subtle: #F0F0F2;
-    --border-strong: #D4D4D8;
-    --text: #18181B;
-    --text-2: #52525B;
-    --text-3: #71717A;
+    --surface-2: #F0EFEA;
+    --surface-3: #E6E4DC;
+    --surface-hover: #EAE8E1;
+    --border: #E2DFD7;
+    --border-subtle: #ECEAE3;
+    --border-strong: #C9C4B8;
+    --text: #161513;
+    --text-2: #57544E;
+    --text-3: #847F77;
     --accent: #2563EB;
     --accent-hover: #1D4ED8;
-    --accent-text: #2563EB;
+    --accent-text: #1D4ED8;
     --accent-fg: #FFFFFF;
     --accent-soft: #EFF6FF;
     --accent-border: #BFDBFE;
     --ok: #15803D;
-    --ok-soft: #F0FDF4;
+    --ok-soft: #ECFDF5;
+    --ok-border: #A7F3D0;
     --warn: #B45309;
     --warn-soft: #FFFBEB;
+    --warn-border: #FCD34D;
     --bad: #DC2626;
     --bad-soft: #FEF2F2;
-    --idle: #A1A1AA;
+    --idle: #9CA3AF;
+    --ring-track: #E5E2DA;
+    --arc-stroke: #2563EB;
     --mine-bg: #EFF6FF;
     --mine-border: #BFDBFE;
-    --mine-text: #18181B;
-    --r-sm: 6px;
-    --r-md: 8px;
-    --r-lg: 12px;
-    --shadow: 0 8px 24px rgba(0, 0, 0, .12);
+    --mine-text: #161513;
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+    --r-pill: 999px;
+    --shadow: 0 8px 24px rgba(0, 0, 0, .11);
     --ring: 0 0 0 2px var(--accent-border);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --bg: #09090B;
-      --surface: #111114;
-      --surface-2: #18181C;
-      --surface-hover: #222228;
-      --border: #27272A;
-      --border-subtle: #1C1C20;
-      --border-strong: #3F3F46;
-      --text: #F4F4F5;
-      --text-2: #A1A1AA;
-      --text-3: #71717A;
-      --accent: #2563EB;
-      --accent-hover: #3B82F6;
+      --floor: #0B0C0F;
+      --floor-dot: #1C1F27;
+      --table: #13151B;
+      --table-inner: #171A22;
+      --table-border: #2B303E;
+      --bg: #0B0C0F;
+      --surface: #13151B;
+      --surface-2: #1B1E27;
+      --surface-3: #252A36;
+      --surface-hover: #222632;
+      --border: #252A36;
+      --border-subtle: #1C202A;
+      --border-strong: #3A4152;
+      --text: #F4F5F7;
+      --text-2: #A2A8B6;
+      --text-3: #6D7484;
+      --accent: #3B82F6;
+      --accent-hover: #2563EB;
       --accent-text: #60A5FA;
       --accent-fg: #FFFFFF;
       --accent-soft: #172554;
-      --accent-border: #1E3A8A;
+      --accent-border: #1E40AF;
       --ok: #22C55E;
-      --ok-soft: #052E16;
+      --ok-soft: #062917;
+      --ok-border: #14532D;
       --warn: #F59E0B;
-      --warn-soft: #451A03;
-      --bad: #EF4444;
-      --bad-soft: #450A0A;
-      --idle: #52525B;
-      --mine-bg: #172033;
-      --mine-border: #253659;
-      --mine-text: #F4F4F5;
+      --warn-soft: #271B07;
+      --warn-border: #78350F;
+      --bad: #F87171;
+      --bad-soft: #310C0C;
+      --idle: #525866;
+      --ring-track: #262B38;
+      --arc-stroke: #60A5FA;
+      --mine-bg: #162138;
+      --mine-border: #273D69;
+      --mine-text: #F4F5F7;
       --shadow: 0 12px 32px rgba(0, 0, 0, .55);
       --ring: 0 0 0 2px var(--accent-border);
     }
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #09090B;
-    --surface: #111114;
-    --surface-2: #18181C;
-    --surface-hover: #222228;
-    --border: #27272A;
-    --border-subtle: #1C1C20;
-    --border-strong: #3F3F46;
-    --text: #F4F4F5;
-    --text-2: #A1A1AA;
-    --text-3: #71717A;
-    --accent: #2563EB;
-    --accent-hover: #3B82F6;
+    --floor: #0B0C0F;
+    --floor-dot: #1C1F27;
+    --table: #13151B;
+    --table-inner: #171A22;
+    --table-border: #2B303E;
+    --bg: #0B0C0F;
+    --surface: #13151B;
+    --surface-2: #1B1E27;
+    --surface-3: #252A36;
+    --surface-hover: #222632;
+    --border: #252A36;
+    --border-subtle: #1C202A;
+    --border-strong: #3A4152;
+    --text: #F4F5F7;
+    --text-2: #A2A8B6;
+    --text-3: #6D7484;
+    --accent: #3B82F6;
+    --accent-hover: #2563EB;
     --accent-text: #60A5FA;
     --accent-fg: #FFFFFF;
     --accent-soft: #172554;
-    --accent-border: #1E3A8A;
+    --accent-border: #1E40AF;
     --ok: #22C55E;
-    --ok-soft: #052E16;
+    --ok-soft: #062917;
+    --ok-border: #14532D;
     --warn: #F59E0B;
-    --warn-soft: #451A03;
-    --bad: #EF4444;
-    --bad-soft: #450A0A;
-    --idle: #52525B;
-    --mine-bg: #172033;
-    --mine-border: #253659;
-    --mine-text: #F4F4F5;
+    --warn-soft: #271B07;
+    --warn-border: #78350F;
+    --bad: #F87171;
+    --bad-soft: #310C0C;
+    --idle: #525866;
+    --ring-track: #262B38;
+    --arc-stroke: #60A5FA;
+    --mine-bg: #162138;
+    --mine-border: #273D69;
+    --mine-text: #F4F5F7;
     --shadow: 0 12px 32px rgba(0, 0, 0, .55);
     --ring: 0 0 0 2px var(--accent-border);
   }
@@ -119,7 +150,7 @@
   html, body { height: 100%; }
   body {
     margin: 0;
-    background: var(--bg);
+    background: var(--floor);
     color: var(--text);
     font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -135,14 +166,15 @@
     border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-sm);
     padding: 5px 10px; font-size: 13px; font-weight: 500; line-height: 1.3;
     cursor: pointer; white-space: nowrap;
-    transition: background-color .12s, border-color .12s, color .12s;
+    transition: background-color .12s, border-color .12s, color .12s, transform .1s;
   }
   button:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  button:active { transform: translateY(1px); }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
   button.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
   button.ghost:hover { background: var(--surface-2); color: var(--text); border-color: transparent; }
-  button.icon-btn { padding: 6px; width: 30px; height: 30px; }
+  button.icon-btn { padding: 6px; width: 32px; height: 32px; }
   button.danger { color: var(--bad); }
   button.danger:hover { background: var(--bad-soft); border-color: var(--bad); }
   button.nudge { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
@@ -154,559 +186,795 @@
     padding: 5px 8px; font-size: 13px; border: 1px solid var(--border);
     border-radius: var(--r-sm); background: var(--surface); cursor: pointer;
   }
-  .svg-ic { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .svg-ic { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .muted { color: var(--text-2); }
   .faint { color: var(--text-3); }
   .spacer { flex: 1; min-width: 0; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   h3 {
     font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
-    color: var(--text-3); margin: 4px 0 6px; display: flex; align-items: center; gap: 6px; font-weight: 600;
+    color: var(--text-3); margin: 4px 0 6px; display: flex; align-items: center; gap: 6px; font-weight: 700;
   }
   h3 button { margin-left: auto; text-transform: none; letter-spacing: 0; }
 
+  /* ---------------- Motion (flat, respects reduced motion) ---------------- */
+  @keyframes pulseRing { 0% { transform: scale(1); opacity: .75; } 100% { transform: scale(1.28); opacity: 0; } }
+  @keyframes arcDraw { from { stroke-dashoffset: 520; } to { stroke-dashoffset: 0; } }
+  @keyframes floatEmoji { 0% { transform: translate(-50%, 0) scale(.7); opacity: 0; } 20% { opacity: 1; transform: translate(-50%, -10px) scale(1.18); } 100% { transform: translate(-50%, -48px) scale(.95); opacity: 0; } }
+  @keyframes dotWave { 0%, 80%, 100% { opacity: .35; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2.5px); } }
+  @keyframes calmDot { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  @keyframes pop { 0% { transform: scale(.88); } 55% { transform: scale(1.12); } 100% { transform: scale(1); } }
+  @keyframes flashMsg { 0%, 100% { background-color: transparent; } 30% { background-color: var(--accent-soft); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+
   /* ---------------- Header & banners ---------------- */
   header {
-    min-height: 48px; display: flex; align-items: center; gap: 8px;
-    padding: 6px 16px; border-bottom: 1px solid var(--border);
-    background: var(--surface); flex-wrap: wrap; flex: none; z-index: 4;
+    height: 48px; min-height: 48px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex: none; z-index: 6;
   }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; letter-spacing: -.015em; margin-right: 4px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; letter-spacing: -.015em; margin-right: 2px; min-width: 0; }
+  #roomName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
   .logo {
-    width: 26px; height: 26px; border-radius: var(--r-sm);
+    width: 26px; height: 26px; border-radius: 7px;
     background: var(--text); color: var(--surface);
     display: grid; place-items: center; flex: none;
   }
   .pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 3px 9px; border-radius: 999px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    font-size: 12px; color: var(--text-2); white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+    border-radius: var(--r-pill); font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+    white-space: nowrap;
   }
+  .talk-pill { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  .talk-pill:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .cnt-badge {
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 700;
+    padding: 0 6px; border-radius: var(--r-pill); min-width: 18px; text-align: center;
+  }
+  .cnt-badge.subtle { background: var(--surface-3); color: var(--text-2); }
+  .cnt-badge:empty { display: none; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); display: inline-block; flex: none; }
-  .dot.working { background: var(--accent-text); }
-  .dot.listening, .dot.online, .dot.on { background: var(--ok); }
-  .dot.idle { background: var(--idle); }
-  .dot.away, .dot.starting { background: var(--warn); }
-  .dot.offline, .dot.none, .dot.off { background: transparent; border: 1.5px solid var(--border-strong); }
+  .dot.online, .dot.working, .dot.listening, .dot.on, .dot.custom { background: var(--ok); }
+  .dot.working { background: var(--accent); }
+  .dot.away, .dot.idle, .dot.starting { background: var(--warn); }
+  .dot.offline, .dot.none, .dot.off { background: var(--idle); }
   .dot.error { background: var(--bad); }
 
-  .warnbar {
-    display: none; padding: 7px 16px; font-size: 12.5px; flex: none;
-    background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--border);
-  }
-  .warnbar.bad { background: var(--bad-soft); color: var(--bad); }
   .pausebar {
-    display: none; padding: 7px 16px; font-size: 12.5px; font-weight: 600; flex: none;
-    background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--warn);
+    background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--border);
+    text-align: center; padding: 5px 16px; font-size: 12.5px; font-weight: 600; display: none; flex: none;
+  }
+  .warnbar {
+    background: var(--surface-2); color: var(--warn); border-bottom: 1px solid var(--border);
+    padding: 5px 16px; font-size: 12.5px; display: none; text-align: center; flex: none; font-weight: 500;
+  }
+  .warnbar.bad { color: var(--bad); background: var(--bad-soft); }
+
+  /* ---------------- Main Workspace Shell ---------------- */
+  .shell { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+  .workspace {
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  /* Wide screens (>1600px): Table and Briefing sit side-by-side! */
+  @media (min-width: 1600px) {
+    .workspace { flex-direction: row; }
+    .table-zone {
+      flex: 0 0 48% !important; max-height: none !important; height: 100%;
+      border-bottom: 0 !important; border-right: 1px solid var(--border);
+    }
+    .briefing { flex: 1; min-width: 0; height: 100%; }
   }
 
-  /* ---------------- Mobile pane switcher (<960px) ---------------- */
-  .mobile-nav {
-    display: none; flex: none; border-bottom: 1px solid var(--border);
-    background: var(--surface); padding: 6px 12px; gap: 6px;
+  /* ---------------- 1. THE CREW TABLE ---------------- */
+  .table-zone {
+    flex: 0 0 43%; min-height: 318px; max-height: 410px;
+    position: relative; padding: 14px 20px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--floor);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
   }
-  .mobile-nav button {
-    flex: 1; padding: 6px 10px; font-size: 13px; border-color: transparent;
-    background: transparent; color: var(--text-2);
+  .floor-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: .75; }
+
+  /* 3-zone spatial table layout: Left seats | Center (Top seats + Tabletop + You seat) | Right seats */
+  .table-stage {
+    position: relative; width: 100%; max-width: 1180px; height: 100%;
+    display: grid;
+    grid-template-columns: minmax(144px, auto) minmax(0, 1fr) minmax(144px, auto);
+    grid-template-rows: auto 1fr auto;
+    align-items: center; justify-items: center;
+    gap: 4px 10px;
   }
-  .mobile-nav button.on {
-    background: var(--surface-2); border-color: var(--border); color: var(--text); font-weight: 600;
+  .table-stage.no-sides {
+    grid-template-columns: 0px minmax(0, 1fr) 0px;
+    gap: 4px 0;
   }
-  .mobile-nav .m-badge {
-    font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums;
+  .table-surface {
+    grid-row: 2; grid-column: 2;
+    width: 100%; height: 100%; min-height: 150px;
+    position: relative;
+    background: var(--table);
+    border: 2px solid var(--table-border);
+    border-radius: 38px;
+    padding: 12px 16px;
+    display: flex; align-items: center; justify-content: center; gap: 14px;
+  }
+  .table-surface::before {
+    content: ""; position: absolute; inset: 8px;
+    border: 1px solid var(--border-subtle); border-radius: 30px;
+    background: var(--table-inner); pointer-events: none;
+  }
+  .table-inner-grid {
+    position: relative; z-index: 2; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .table-tasks-col {
+    flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px;
+    align-items: center; justify-content: center; max-height: 100%; overflow-y: auto; padding: 2px;
   }
 
-  /* ---------------- Main 3-column grid ---------------- */
-  main { flex: 1; display: grid; grid-template-columns: 264px minmax(0, 1fr) 312px; min-height: 0; }
-  aside, .chatpane { min-height: 0; min-width: 0; }
-  aside { background: var(--surface); overflow-y: auto; overflow-x: hidden; }
-  aside.left {
-    background: var(--bg); border-right: 1px solid var(--border);
-    padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  /* Perimeter seat rows & flanks */
+  .seats-top {
+    grid-row: 1; grid-column: 1 / 4; z-index: 5;
+    display: flex; align-items: flex-start; justify-content: center; gap: 18px; width: 100%;
   }
-  aside.right { border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+  .seats-left {
+    grid-row: 2; grid-column: 1; z-index: 5;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  }
+  .seats-right {
+    grid-row: 2; grid-column: 3; z-index: 5;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  }
+  .table-stage.no-sides .seats-left, .table-stage.no-sides .seats-right { display: none; }
 
-  /* ---------------- Team sidebar ---------------- */
-  #members { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .avatar {
-    width: 30px; height: 30px; border-radius: 50%;
-    display: grid; place-items: center; color: #fff;
-    font-weight: 600; font-size: 11px; letter-spacing: .02em;
-    flex: none; position: relative;
+  /* Seats: bigger names & states, thin SVG usage arcs (no bars) */
+  .seat {
+    position: relative; display: flex; flex-direction: column; align-items: center;
+    gap: 2px; padding: 5px 10px; border-radius: var(--r-md); cursor: pointer;
+    min-width: 128px; max-width: 185px; text-align: center;
+    transition: background-color .14s;
   }
-  .avatar img { width: 100%; height: 100%; border-radius: 50%; display: block; background: var(--surface-2); }
-  .avatar.img { border: 1px solid var(--border); }
-  .avatar .dot {
-    position: absolute; right: -2px; bottom: -2px;
-    width: 10px; height: 10px; border: 2px solid var(--surface);
+  .seat:hover { background: var(--surface-2); }
+  .seat.drop-over { background: var(--accent-soft); outline: 2px dashed var(--accent); }
+  .seat.idle, .seat.away { opacity: .68; }
+  .seat.offline { opacity: .52; }
+  .seat-more {
+    position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; padding: 0;
+    border-radius: 6px; font-size: 12px; opacity: 0;
+    border-color: transparent; background: var(--surface); color: var(--text-3);
   }
-  .avatar.st-working { box-shadow: 0 0 0 2px var(--accent-border); }
-  .avatar.sm { width: 22px; height: 22px; font-size: 9.5px; }
-  .avatar.xs { width: 16px; height: 16px; font-size: 7px; }
+  .seat:hover .seat-more, .seat:focus-within .seat-more { opacity: 1; border-color: var(--border); }
+  .seat-unread {
+    position: absolute; top: 3px; left: 4px; font-size: 10.5px; font-weight: 700;
+    padding: 0 5px; border-radius: var(--r-pill); background: var(--warn-soft);
+    border: 1px solid var(--warn-border); color: var(--warn);
+  }
+  .av-ring { position: relative; width: 58px; height: 58px; display: grid; place-items: center; flex: none; }
+  .ring-svg { position: absolute; inset: 0; width: 58px; height: 58px; transform: rotate(-90deg); }
+  .ring-track { fill: none; stroke: var(--ring-track); stroke-width: 3; }
+  .ring-ctx { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+  .ring-ctx.warn { stroke: var(--warn); }
+  .ring-ctx.bad { stroke: var(--bad); }
+  .ring-use { fill: none; stroke: var(--ok); stroke-width: 2.2; stroke-linecap: round; }
+  .ring-use.warn { stroke: var(--warn); }
+  .ring-use.bad { stroke: var(--bad); }
+  .seat.working .pulse-ring {
+    position: absolute; inset: -3px; border-radius: 50%;
+    border: 2px solid var(--accent); pointer-events: none;
+    animation: pulseRing 2.1s ease-out infinite;
+  }
+  .av-core {
+    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+    border: 1px solid var(--border); background: var(--surface-2); position: relative; z-index: 1;
+    overflow: hidden; font-weight: 700; font-size: 14px; color: #fff;
+  }
+  .av-core img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .empty-chair {
+    width: 46px; height: 46px; border-radius: 50%; border: 2px dashed var(--border-strong);
+    display: grid; place-items: center; color: var(--text-3); background: var(--floor);
+  }
+  .seat-badge {
+    position: absolute; right: 1px; bottom: 1px; z-index: 2;
+    width: 17px; height: 17px; border-radius: 50%; border: 2px solid var(--floor);
+    display: grid; place-items: center; font-size: 9px; background: var(--surface-2); color: var(--text-2);
+  }
+  .seat.working .seat-badge { background: var(--accent); color: #fff; }
+  .seat.listening .seat-badge { background: var(--ok); color: #fff; }
+  .seat.listening .seat-badge i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: calmDot 2s infinite; }
 
-  .member {
-    border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: 10px 12px; background: var(--surface); min-width: 0; overflow-wrap: anywhere;
-    transition: border-color .12s;
+  .seat-name {
+    font-weight: 700; font-size: 14px; line-height: 1.25;
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
   }
-  .member:hover { border-color: var(--border-strong); }
-  .member.working { border-left: 2px solid var(--accent); }
-  .member.is-paused { opacity: .78; border-style: dashed; }
-  .member .top { display: flex; align-items: center; gap: 9px; }
-  .member .name { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; line-height: 1.3; }
-  .member .state { font-size: 12px; color: var(--text-3); line-height: 1.35; margin-top: 1px; }
-  .member .state.working { color: var(--accent-text); }
-  .badge {
-    font-size: 10px; padding: 1px 6px; border-radius: 999px;
-    background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);
-    text-transform: uppercase; letter-spacing: .04em; font-weight: 600;
+  .seat-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lead-tag {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+    padding: 0 5px; border-radius: 4px; background: var(--accent-soft);
+    color: var(--accent-text); border: 1px solid var(--accent-border);
   }
-  .badge.paused { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
-  .api-badge {
-    font-size: 10px; padding: 1px 6px; border-radius: 999px;
-    background: var(--ok-soft); color: var(--ok);
-    text-transform: uppercase; letter-spacing: .04em; font-weight: 600;
+  .seat-state {
+    font-size: 12px; font-weight: 600; color: var(--text-2); line-height: 1.25;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
   }
-  .rank {
-    font-size: 10px; padding: 1px 6px; border-radius: 999px;
-    border: 1px solid var(--border); color: var(--text-2); background: var(--surface-2);
-    text-transform: uppercase; letter-spacing: .04em; font-weight: 600;
-  }
-  .rank.Senior { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
-  .rank.Mid { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
-  .unread {
-    font-size: 11px; padding: 1px 7px; border-radius: 999px;
-    background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn);
-    font-weight: 600; white-space: nowrap;
-  }
-  .model { margin-top: 6px; font-size: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--text-2); }
-  .model b { font-weight: 600; color: var(--text); }
-  .src { font-size: 10.5px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-3); background: var(--surface-2); }
-  .src.logs { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
-  .doing {
-    font-size: 12px; margin-top: 4px; color: var(--text-2);
+  .seat.working .seat-state { color: var(--accent-text); }
+  .seat.listening .seat-state { color: var(--ok); }
+  .seat-model {
+    font-size: 11px; color: var(--text-3); max-width: 165px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .meters { margin-top: 8px; display: grid; gap: 4px; }
-  .meter { display: grid; grid-template-columns: 52px 1fr 34px; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
-  .meter .bar { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--border-subtle); }
-  .meter .bar i { display: block; height: 100%; border-radius: 999px; background: var(--ok); }
-  .meter.warn .bar i { background: var(--warn); }
-  .meter.bad .bar i { background: var(--bad); }
-  .meter .val { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
-  .meter-note { font-size: 11px; color: var(--text-3); margin-top: 3px; }
-  .ctxwarn {
-    margin-top: 8px; padding: 6px 8px; border-radius: var(--r-sm);
-    background: var(--warn-soft); border: 1px solid var(--warn);
-    font-size: 12px; color: var(--warn); display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  .seat-act {
+    font-size: 12px; color: var(--text-2); max-width: 172px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .more { margin-top: 8px; border-top: 1px solid var(--border-subtle); padding-top: 8px; font-size: 12px; color: var(--text-2); display: none; }
-  .member.open .more { display: block; }
-  .more .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
-  .more .meta-box { padding: 5px 7px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border-subtle); }
-  .more .meta-box small { display: block; font-size: 10.5px; color: var(--text-3); }
-  .more .meta-box b { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); }
-  .more .row { margin-top: 6px; }
-  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
-  .seg button { border: 0; border-radius: 0; padding: 2px 8px; font-size: 11.5px; background: transparent; color: var(--text-2); }
-  .seg button.on { background: var(--surface); color: var(--text); font-weight: 600; }
-  .caps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-  .cap { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border-subtle); color: var(--text-2); }
-  .stats {
-    margin-top: auto; border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: 10px 12px; background: var(--surface); font-size: 12px; display: grid; gap: 4px;
+  .typing { display: inline-flex; gap: 2px; align-items: center; }
+  .typing i { width: 3.5px; height: 3.5px; border-radius: 50%; background: currentColor; animation: dotWave 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .18s; }
+  .typing i:nth-child(3) { animation-delay: .36s; }
+  .float-rx {
+    position: absolute; left: 50%; top: 0; font-size: 22px; pointer-events: none; z-index: 25;
+    animation: floatEmoji 1.35s ease-out forwards;
   }
-  .stats div { display: flex; justify-content: space-between; gap: 8px; }
-  .stats b { font-variant-numeric: tabular-nums; color: var(--text); }
 
-  /* ---------------- Chat pane ---------------- */
-  .chatpane {
-    display: flex; flex-direction: column; position: relative;
-    background: var(--bg); overflow: hidden;
+  /* Tasks ON the table + Center Shipped Pile */
+  .tcard {
+    width: 168px; padding: 7px 10px; border-radius: var(--r-sm);
+    background: var(--surface); border: 1px solid var(--border-strong);
+    cursor: grab; user-select: none; text-align: left;
+    transition: transform .14s, border-color .14s;
+  }
+  .tcard:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .tcard:active { cursor: grabbing; }
+  .tcard-h { display: flex; align-items: center; gap: 5px; font-size: 11px; margin-bottom: 3px; }
+  .tid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: var(--text-2); }
+  .towner { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tstate {
+    margin-left: auto; padding: 0 6px; border-radius: var(--r-pill); font-size: 10px; font-weight: 700;
+  }
+  .tstate.in_progress { background: var(--accent-soft); color: var(--accent-text); }
+  .tstate.checking, .tstate.blocked { background: var(--warn-soft); color: var(--warn); }
+  .tstate.assigned, .tstate.open { background: var(--surface-2); color: var(--text-2); }
+  .tcard-t { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+
+  .shipped-pile {
+    position: relative; width: 166px; flex: none; padding: 9px 11px; border-radius: var(--r-md);
+    background: var(--surface); border: 1.5px solid var(--ok-border);
+    cursor: pointer; text-align: left;
+    display: flex; flex-direction: column; align-items: stretch; gap: 2px; white-space: normal;
+  }
+  .shipped-pile::before, .shipped-pile::after {
+    content: ""; position: absolute; inset: 0; border-radius: var(--r-md);
+    border: 1px solid var(--border); background: var(--surface-2); z-index: -1;
+  }
+  .shipped-pile::before { transform: translate(4px, 4px); }
+  .shipped-pile::after { transform: translate(-3px, 2px); }
+  .shipped-pile.bump { animation: pop .35s ease; }
+  .sp-top { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 800; color: var(--ok); text-transform: uppercase; letter-spacing: .05em; }
+  .sp-cnt { background: var(--ok); color: #fff; padding: 0 6px; border-radius: var(--r-pill); font-size: 11px; }
+  .sp-card { margin-top: 3px; font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .sp-sub { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Human Seat (near bottom edge of table) */
+  .table-bottom {
+    grid-row: 3; grid-column: 1 / 4; width: 100%; z-index: 5;
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px;
+  }
+  .human-seat {
+    position: relative; display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 13px 4px 5px; border-radius: var(--r-pill);
+    background: var(--surface); border: 1.5px solid var(--border-strong);
+  }
+  .human-av {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--text); color: var(--surface);
+    display: grid; place-items: center; font-weight: 800; font-size: 10.5px;
+  }
+  .table-hint { font-size: 11.5px; color: var(--text-3); justify-self: start; }
+  .table-actions { justify-self: end; display: flex; gap: 6px; }
+
+  /* Live Team Talk Visual Arcs Overlay */
+  .arc-layer {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 7; overflow: visible;
+  }
+  .arc-hit { fill: none; stroke: transparent; stroke-width: 18; cursor: pointer; pointer-events: stroke; }
+  .arc-line {
+    fill: none; stroke: var(--arc-stroke); stroke-width: 2.25; stroke-linecap: round;
+    stroke-dasharray: 520; animation: arcDraw .75s ease-out forwards;
+    pointer-events: none;
+  }
+  .arc-node { fill: var(--arc-stroke); }
+  .arc-bubble {
+    position: absolute; z-index: 8; transform: translate(-50%, -50%);
+    background: var(--surface); border: 1.5px solid var(--accent);
+    border-radius: var(--r-pill); padding: 4px 12px; font-size: 12px; font-weight: 600;
+    color: var(--text); white-space: nowrap; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    box-shadow: var(--shadow); transition: opacity .35s;
+  }
+  .arc-bubble:hover { background: var(--accent-soft); }
+  .arc-bubble .pair { color: var(--accent-text); font-weight: 700; }
+
+  /* ---------------- 2. BRIEFING (Human-facing feed) ---------------- */
+  .briefing {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    background: var(--surface); position: relative;
   }
   .filters {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
-    padding: 8px 16px; border-bottom: 1px solid var(--border);
-    background: var(--surface); flex: none; min-width: 0;
+    display: flex; align-items: center; gap: 8px; padding: 8px 20px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+    flex: none; flex-wrap: wrap;
   }
-  .filter-chips { display: inline-flex; align-items: center; gap: 2px; background: var(--surface-2); padding: 2px; border-radius: var(--r-sm); border: 1px solid var(--border-subtle); }
+  .brief-kicker { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); margin-right: 4px; }
+  .filter-chips {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  }
   .chip {
-    border: 1px solid transparent; background: transparent; color: var(--text-2);
-    border-radius: 4px; padding: 3px 9px; font-size: 12px; font-weight: 500;
+    padding: 3px 10px; border-radius: 6px; border: 1px solid transparent;
+    background: transparent; font-size: 12px; font-weight: 600; color: var(--text-2);
   }
   .chip:hover { color: var(--text); background: var(--surface-hover); border-color: transparent; }
-  .chip.on { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 600; }
-  .filter-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .chip.on { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .filter-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
   #chatSearch {
-    flex: 1 1 130px; min-width: 100px; max-width: 200px;
-    padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
-    background: var(--surface-2); font-size: 12.5px;
+    width: 170px; padding: 4px 10px; font-size: 12.5px;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--floor);
   }
-  #chatSearch:focus { background: var(--surface); }
-  #msgCount, #chapterInfo { font-size: 12px; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  #chatSearch:focus { border-color: var(--accent); background: var(--surface); outline: none; }
 
-  #feed { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 20px 8px; min-height: 0; }
-  #older { display: none; margin: 0 auto 12px; }
+  #feed {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 14px 22px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+    width: 100%; max-width: 1060px; margin: 0 auto;
+  }
+  #older { align-self: center; display: none; margin-bottom: 4px; }
   .day {
-    display: flex; align-items: center; gap: 10px; margin: 16px 0 8px;
-    color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+    flex: none; display: flex; align-items: center; gap: 10px;
+    font-size: 11px; color: var(--text-3); margin: 4px 0; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .06em;
   }
   .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
+  /* Briefing message cards */
   .msg {
-    display: flex; gap: 10px; margin-top: 10px; padding: 4px 8px 4px 6px;
-    max-width: 820px; border-radius: var(--r-md); position: relative;
-    transition: background-color .1s;
+    flex: none; display: flex; gap: 11px; align-items: flex-start;
+    position: relative; padding: 2px 0; border-radius: var(--r-md);
   }
-  .msg:hover { background: var(--surface-hover); }
-  .msg.cont { margin-top: 2px; }
-  .msg.cont .avatar { visibility: hidden; height: 0; }
+  .msg.flash { animation: flashMsg 1.5s ease; }
+  .msg.cont { margin-top: -5px; }
+  .msg.cont > .avatar { visibility: hidden; height: 0; }
   .msg.cont .head { display: none; }
-  .msg > .avatar { width: 32px; height: 32px; }
-  .msg .col { min-width: 0; flex: 1; position: relative; }
-  .msg .head { font-size: 12px; color: var(--text-3); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin-bottom: 3px; }
-  .msg .who { font-weight: 600; font-size: 13px; cursor: pointer; }
-  .msg .body {
-    white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
-    padding: 8px 12px; border-radius: var(--r-md);
-    background: var(--surface); border: 1px solid var(--border);
-    display: inline-block; max-width: 100%; font-size: 13.5px;
-  }
-  .msg.ai .body { border-left: 2px solid var(--ai, var(--border-strong)); }
-  .msg.human .body { background: var(--mine-bg); border-color: var(--mine-border); color: var(--mine-text); }
-  .msg.dm .body { border-style: dashed; }
-  .msg.task .body { border-left: 3px solid var(--warn); }
-  .msg.result .body { border-left: 3px solid var(--ok); }
-  .msg.deleted .body { font-style: italic; color: var(--text-3); background: transparent; border-style: dashed; }
-  .msg .ts {
-    position: absolute; left: 4px; top: 9px; width: 34px; text-align: center;
-    font-size: 10px; color: var(--text-3); opacity: 0; font-variant-numeric: tabular-nums;
-  }
-  .msg.cont:hover .ts { opacity: 1; }
-  .mention {
-    color: var(--mc); background: var(--surface-2); border: 1px solid var(--border);
-    border-radius: 4px; padding: 0 4px; font-weight: 600; font-size: .95em;
-  }
-  .txt.clamp {
-    display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .more-btn {
-    display: flex; width: 100%; justify-content: flex-start;
-    margin-top: 6px; padding: 5px 0 0; border: 0; border-top: 1px solid var(--border-subtle);
-    border-radius: 0; background: transparent; color: var(--accent-text); font-size: 12px; font-weight: 500;
-  }
-  .more-btn:hover { background: transparent; text-decoration: underline; }
-  .tag {
-    font-size: 11px; padding: 0 6px; border-radius: 4px;
+  .msg .ts { display: none; font-size: 10.5px; color: var(--text-3); position: absolute; left: 2px; top: 8px; }
+  .msg.cont:hover .ts { display: block; }
+  .msg .col { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; }
+  .msg .head { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; margin-bottom: 4px; flex-wrap: wrap; }
+  .msg .who { font-weight: 700; cursor: pointer; }
+  .msg .who:hover { text-decoration: underline; }
+  .msg .tag {
+    font-size: 11px; padding: 1px 6px; border-radius: 5px;
     background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600;
   }
   .reply-chip {
-    font-size: 11px; padding: 0 6px; border-radius: 4px; line-height: 1.5;
-    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text);
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 500;
+    font-size: 11px; padding: 1px 6px; border-radius: 5px;
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    color: var(--accent-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  .reply-chip:hover { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-  .msg.flash .body { border-color: var(--accent); box-shadow: var(--ring); }
-  .att { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .att img {
-    width: auto; height: auto; min-width: 96px; min-height: 96px;
-    max-width: 240px; max-height: 240px; object-fit: contain;
-    background: var(--surface-2); border-radius: var(--r-sm); border: 1px solid var(--border); display: block;
+  .msg .body {
+    white-space: pre-wrap; word-break: break-word;
+    background: var(--floor); border: 1px solid var(--border);
+    padding: 10px 14px; border-radius: var(--r-md); max-width: 100%; line-height: 1.55;
   }
+  .msg.human { flex-direction: row-reverse; }
+  .msg.human .col { align-items: flex-end; }
+  .msg.human .head { flex-direction: row-reverse; }
+  .msg.human .body { background: var(--mine-bg); border-color: var(--mine-border); color: var(--mine-text); }
+  .msg.task .body { border-left: 3px solid var(--warn); }
+  .msg.result .body { border-left: 3px solid var(--ok); }
+  .msg.deleted .body { background: transparent; border-style: dashed; color: var(--text-3); font-style: italic; padding: 5px 10px; }
+  .msg .att { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .msg .att img { max-width: 240px; max-height: 180px; border-radius: var(--r-sm); border: 1px solid var(--border); display: block; cursor: zoom-in; }
+  .msg .att a:not(:has(img)) { font-size: 12.5px; padding: 4px 9px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface); }
+  .mention {
+    display: inline-block; padding: 0 5px; border-radius: 4px;
+    background: var(--accent-soft); color: var(--mc, var(--accent-text)); font-weight: 600;
+  }
+  .txt.clamp { display: -webkit-box; -webkit-line-clamp: 10; -webkit-box-orient: vertical; overflow: hidden; }
+  .more-btn { margin-top: 6px; padding: 2px 8px; font-size: 12px; color: var(--accent-text); background: var(--surface); }
 
-  /* Message hover tools & reactions */
+  /* Message avatars */
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%;
+    display: inline-grid; place-items: center;
+    font-weight: 700; font-size: 12px; color: #fff; flex: none;
+    position: relative; user-select: none; border: 1px solid var(--border);
+  }
+  .avatar.img { overflow: visible; background: var(--surface-2) !important; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+  .avatar.sm { width: 22px; height: 22px; font-size: 9.5px; }
+  .avatar.xs { width: 16px; height: 16px; font-size: 8px; }
+  .avatar .dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border: 2px solid var(--surface); }
+
+  /* Hover toolbar & prominent tappable emoji reactions */
   .msg .tools {
-    position: absolute; top: -10px; right: 8px;
-    display: flex; gap: 2px; padding: 2px;
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--r-sm); box-shadow: var(--shadow);
-    opacity: 0; pointer-events: none; transition: opacity .1s; z-index: 4;
+    position: absolute; top: -6px; right: 4px; display: none; gap: 3px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 2px;
+    box-shadow: var(--shadow); z-index: 3;
   }
-  .msg:hover .tools, .msg .tools:focus-within { opacity: 1; pointer-events: auto; }
-  .msg .tools button { border: 0; background: transparent; padding: 3px 6px; border-radius: 4px; color: var(--text-2); }
+  .msg.human .tools { right: auto; left: 4px; }
+  .msg:hover .tools { display: flex; }
+  .msg .tools button { padding: 3px 5px; border-color: transparent; background: transparent; color: var(--text-2); }
   .msg .tools button:hover { background: var(--surface-2); color: var(--text); }
-  .react-pick {
-    position: absolute; top: 24px; right: 8px; z-index: 12;
-    display: flex; gap: 2px; background: var(--surface);
-    border: 1px solid var(--border); border-radius: 999px;
-    box-shadow: var(--shadow); padding: 3px 6px;
+  .reacts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+  .reacts button {
+    padding: 3px 10px; border-radius: var(--r-pill); font-size: 13px; font-weight: 700;
+    background: var(--surface); border: 1px solid var(--border); gap: 5px;
   }
-  .react-pick button { border: 0; background: transparent; font-size: 15px; padding: 2px 5px; border-radius: 6px; }
+  .reacts button:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .reacts button.mine { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+  .reacts .rx-who { font-size: 11px; font-weight: 500; color: var(--text-3); }
+  .react-pick {
+    position: absolute; top: 22px; right: 4px; z-index: 20;
+    display: flex; gap: 2px; background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: var(--r-pill); padding: 4px 6px; box-shadow: var(--shadow);
+  }
+  .msg.human .react-pick { right: auto; left: 4px; }
+  .react-pick button { border: 0; background: transparent; padding: 3px 6px; font-size: 16px; border-radius: 50%; }
   .react-pick button:hover { background: var(--surface-2); }
-  .reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-  .reacts button { padding: 1px 7px; border-radius: 999px; font-size: 12px; background: var(--surface); }
-  .reacts button.mine { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
 
   /* Seen indicator */
   .seen {
-    display: flex; width: fit-content; align-items: center; gap: 5px; margin-top: 4px;
-    font-size: 11px; color: var(--text-3); position: relative; cursor: default;
+    position: relative; display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; color: var(--text-3); margin-top: 4px; cursor: default;
   }
   .seen .stack { display: inline-flex; }
-  .seen .avatar.xs + .avatar.xs { margin-left: -4px; box-shadow: 0 0 0 1.5px var(--bg); }
+  .seen .stack .avatar { margin-left: -4px; border: 1.5px solid var(--surface); }
+  .seen .stack .avatar:first-child { margin-left: 0; }
   .seen .pop {
-    display: none; position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 10;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-    box-shadow: var(--shadow); padding: 8px 10px; min-width: 150px; font-size: 12px; color: var(--text);
+    display: none; position: absolute; bottom: 100%; left: 0; margin-bottom: 4px; z-index: 15;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+    padding: 8px 10px; box-shadow: var(--shadow); min-width: 140px; flex-direction: column; gap: 5px;
   }
-  .seen:hover .pop, .seen:focus-within .pop { display: grid; gap: 5px; }
-  .seen .pop .row { display: flex; align-items: center; gap: 7px; }
-  .msg:has(+ .msg.cont) .seen { display: none; }
+  .msg.human .seen .pop { left: auto; right: 0; }
+  .seen:hover .pop, .seen:focus .pop { display: flex; }
 
-  /* System notices & folded updates */
+  /* Notices & folded routine updates */
   .notice {
-    margin: 8px 0 0 42px; font-size: 12.5px; color: var(--text-2);
-    display: flex; gap: 8px; align-items: baseline; max-width: 780px;
+    flex: none; font-size: 12px; color: var(--text-3); padding: 4px 10px;
+    display: flex; align-items: center; gap: 8px;
   }
-  .notice::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); flex: none; transform: translateY(-1px); }
-  .notice .ntext { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-  .notice .ntime { white-space: nowrap; flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
   .notice.important {
-    color: var(--text); background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--r-md); padding: 6px 10px; width: fit-content; max-width: min(780px, calc(100% - 42px));
+    background: var(--floor); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+    border-radius: var(--r-sm); padding: 8px 12px; color: var(--text); font-size: 13px;
   }
-  .notice.important::before { background: var(--warn); align-self: center; transform: none; }
-  details.updates { margin: 6px 0 0 42px; font-size: 12px; color: var(--text-3); max-width: 780px; }
+  .notice .ntime { margin-left: auto; font-size: 11px; color: var(--text-3); flex: none; }
+  details.updates { flex: none; font-size: 12px; color: var(--text-3); padding: 2px 4px; }
   details.updates summary { cursor: pointer; list-style: none; }
-  details.updates summary::-webkit-details-marker { display: none; }
   details.updates summary::before { content: "▸ "; }
   details.updates[open] summary::before { content: "▾ "; }
-  details.updates div { padding: 2px 0 0 14px; }
+  details.updates div { padding: 2px 0 2px 14px; color: var(--text-2); }
 
-  /* Jump pill & working strip */
   #jump {
-    position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%);
-    z-index: 5; display: none; border: 1px solid var(--border-strong);
-    background: var(--text); color: var(--surface); font-weight: 600; font-size: 12px;
-    padding: 5px 12px; border-radius: 999px; box-shadow: var(--shadow);
+    display: none; position: absolute; bottom: 112px; left: 50%; transform: translateX(-50%);
+    z-index: 9; border-radius: var(--r-pill); background: var(--accent); color: #fff;
+    border-color: var(--accent); box-shadow: var(--shadow); padding: 5px 14px; font-size: 12px;
   }
   #jump.on { display: inline-flex; }
-  .working-strip {
-    min-height: 24px; padding: 4px 20px 6px; font-size: 12px; color: var(--text-3);
-    display: flex; gap: 12px; flex-wrap: wrap; align-items: center; flex: none;
-  }
-  .working-strip .w { display: inline-flex; gap: 6px; align-items: center; }
-  .working-strip .stack { display: inline-flex; flex: none; }
-  .working-strip .avatar.sm + .avatar.sm { margin-left: -7px; box-shadow: 0 0 0 2px var(--bg); }
-  .typing { display: inline-flex; gap: 2px; align-items: center; }
-  .typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-text); animation: blink 1.2s infinite; }
-  .typing i:nth-child(2) { animation-delay: .2s; }
-  .typing i:nth-child(3) { animation-delay: .4s; }
-  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-  /* ---------------- 2-row Composer (never squashes at any width) ---------------- */
-  form.composer {
-    margin: 0 16px 14px; border: 1px solid var(--border); border-radius: var(--r-lg);
-    background: var(--surface); display: flex; flex-direction: column; flex: none;
-    transition: border-color .12s, box-shadow .12s;
+  /* ---------------- 3. NEEDS YOU TRAY (calm, never heavy colored) ---------------- */
+  .needs-wrap {
+    flex: none; padding: 0 20px 8px; display: none; flex-direction: column; align-items: center; gap: 6px;
   }
-  form.composer:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
-  .tray { display: none; gap: 8px; flex-wrap: wrap; padding: 8px 10px 4px; border-bottom: 1px solid var(--border-subtle); }
+  .needs-wrap.on { display: flex; }
+  .needs-pill {
+    width: 100%; max-width: 1020px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; border-radius: var(--r-md);
+    background: var(--surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--warn);
+  }
+  .needs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .needs-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; padding: 2px 7px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border);
+  }
+
+  /* ---------------- 4. COMPOSER ---------------- */
+  .composer-outer {
+    flex: none; padding: 8px 20px 12px; border-top: 1px solid var(--border); background: var(--surface);
+    position: relative; display: flex; justify-content: center;
+  }
+  .composer {
+    width: 100%; max-width: 1020px; display: flex; flex-direction: column; gap: 6px;
+    background: var(--floor); border: 1.5px solid var(--border-strong);
+    border-radius: var(--r-md); padding: 8px 10px;
+  }
+  .composer:focus-within { border-color: var(--accent); }
+  .tray { display: none; gap: 6px; flex-wrap: wrap; }
   .tray.on { display: flex; }
-  .tray .pend {
-    position: relative; display: flex; align-items: center; gap: 6px;
-    border: 1px solid var(--border); border-radius: var(--r-sm);
-    padding: 4px 24px 4px 5px; background: var(--surface-2); font-size: 12px; max-width: 210px;
+  .pend {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
+    border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); font-size: 12px;
   }
-  .tray .pend img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; }
-  .tray .pend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tray .pend button { position: absolute; top: 2px; right: 2px; border: 0; background: transparent; padding: 0 4px; font-size: 12px; }
-  form.composer textarea {
-    width: 100%; resize: none; min-height: 42px; max-height: 200px;
-    padding: 10px 12px 6px; border: 0; background: transparent; font-size: 13.5px; line-height: 1.5;
+  .pend img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+  .pend button { border: 0; background: transparent; padding: 0 2px; font-size: 12px; color: var(--text-3); }
+  #text {
+    width: 100%; border: 0; background: transparent; outline: none; resize: none;
+    min-height: 22px; max-height: 180px; line-height: 1.45; font-size: 14px;
+    padding: 1px 2px;
   }
-  form.composer textarea:focus { outline: none; box-shadow: none; }
-  .composer-bar {
-    display: flex; align-items: center; gap: 6px; padding: 6px 8px 7px;
-    border-top: 1px solid var(--border-subtle);
+  #text:focus-visible { box-shadow: none; }
+  .composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .at-chips { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+  .at-chip {
+    padding: 2px 8px; font-size: 11.5px; border-radius: var(--r-pill);
+    background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
   }
-  .composer-bar select {
-    border: 1px solid var(--border); background: var(--surface-2);
-    font-size: 12px; padding: 4px 8px; max-width: 180px;
-  }
-  .composer-bar button[type="submit"] { padding: 5px 14px; font-weight: 600; }
-
+  .at-chip:hover { border-color: var(--accent); color: var(--accent-text); }
   .mention-pop {
-    position: absolute; left: 20px; bottom: 112px; z-index: 8;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-    box-shadow: var(--shadow); padding: 4px; min-width: 220px; display: none;
+    display: none; position: absolute; left: 24px; bottom: calc(100% + 4px); z-index: 25;
+    min-width: 220px; max-width: 320px; background: var(--surface);
+    border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    box-shadow: var(--shadow); padding: 4px;
   }
   .mention-pop.on { display: block; }
-  .mention-pop div { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); cursor: pointer; font-size: 13px; }
-  .mention-pop div.on, .mention-pop div:hover { background: var(--accent-soft); }
-  .mention-pop small { color: var(--text-3); margin-left: auto; }
-
-  /* ---------------- Right workspace panel ---------------- */
-  .approvals { padding: 12px; border-bottom: 1px solid var(--border); display: none; background: var(--warn-soft); }
-  .tabs { display: flex; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--border); flex: none; }
-  .tabs button {
-    border: 1px solid transparent; background: transparent; border-radius: var(--r-sm);
-    padding: 5px 9px; color: var(--text-2); font-weight: 500; font-size: 12.5px;
+  .mention-pop > div {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 6px; cursor: pointer; font-size: 13px;
   }
-  .tabs button:hover { background: var(--surface-2); color: var(--text); border-color: transparent; }
-  .tabs button.on { background: var(--surface-2); border-color: var(--border); color: var(--text); font-weight: 600; }
-  .tabs .count { font-size: 11px; color: var(--text-3); margin-left: 3px; font-variant-numeric: tabular-nums; }
-  .tab { display: none; padding: 12px; overflow-y: auto; flex: 1; min-height: 0; }
+  .mention-pop > div.on, .mention-pop > div:hover { background: var(--surface-2); }
+  .mention-pop small { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
+
+  /* ---------------- 5. COLLAPSIBLE SIDE SHEET (Talk / Crew / Tasks / Files / Notes / Activity) ---------------- */
+  aside.sheet {
+    width: 370px; flex: none; background: var(--surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0; z-index: 10;
+  }
+  aside.sheet.closed { display: none; }
+  .sheet-head {
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 6px; flex: none;
+  }
+  .tabs {
+    display: flex; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--border);
+    background: var(--floor); flex: none; overflow-x: auto;
+  }
+  .tabs button {
+    border: 1px solid transparent; background: transparent; padding: 4px 8px;
+    font-size: 12px; color: var(--text-2); border-radius: 6px;
+  }
+  .tabs button:hover { color: var(--text); background: var(--surface-2); }
+  .tabs button.on { background: var(--surface); color: var(--text); border-color: var(--border); font-weight: 600; }
+  .tabs .count {
+    font-size: 10.5px; padding: 0 5px; border-radius: var(--r-pill);
+    background: var(--surface-2); color: var(--text-2);
+  }
+  .tabs .count:empty { display: none; }
+  .tab { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; }
   .tab.on { display: block; }
 
-  .card {
-    border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: 10px 12px; margin-bottom: 8px; font-size: 13px; background: var(--surface);
+  /* Talk tab inside side sheet */
+  .pair-banner {
+    display: none; align-items: center; gap: 8px; padding: 7px 10px; margin-bottom: 10px;
+    border-radius: var(--r-sm); background: var(--accent-soft); border: 1px solid var(--accent-border);
+    font-size: 12px; color: var(--accent-text); font-weight: 600;
   }
-  .card .t { font-weight: 600; font-size: 13px; }
-  .card .r { white-space: pre-wrap; font-size: 12px; margin-top: 5px; color: var(--text-2); max-height: 110px; overflow: auto; }
-  .card .dw { font-size: 12px; margin-top: 4px; color: var(--text-2); }
-  .card .acts { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
-  .card code {
-    font: 12px/1.45 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    background: var(--surface-2); border: 1px solid var(--border-subtle);
-    padding: 4px 7px; border-radius: var(--r-sm); display: block; margin: 5px 0;
-    white-space: pre-wrap; overflow-wrap: anywhere;
+  .pair-banner.on { display: flex; }
+  .talk-card {
+    padding: 9px 11px; border-radius: var(--r-sm); background: var(--floor);
+    border: 1px solid var(--border); margin-bottom: 8px; font-size: 12.5px;
   }
-  .st {
-    font-size: 11px; padding: 1px 7px; border-radius: 999px;
-    border: 1px solid var(--border); background: var(--surface-2); font-weight: 600;
-  }
-  .st.open, .st.checking { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
-  .st.assigned, .st.in_progress, .st.pending, .st.running { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
-  .st.done, .st.finished { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
-  .st.blocked, .st.denied, .st.timed_out, .st.expired { color: var(--bad); background: var(--bad-soft); border-color: var(--bad); }
-  .chk { font-size: 11.5px; margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .chk.passed { color: var(--ok); }
-  .chk.failed, .chk.denied { color: var(--bad); }
-  .chk.running, .chk.waiting { color: var(--warn); }
-  .chk code { display: inline; margin: 0; padding: 1px 5px; font-size: 11px; }
+  .talk-card-h { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+  .talk-card p { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--text-2); line-height: 1.45; }
 
+  /* Cards, members, files, notes, ledger inside sheet */
+  .card {
+    padding: 10px 12px; border-radius: var(--r-sm); background: var(--floor);
+    border: 1px solid var(--border); margin-bottom: 8px; font-size: 13px;
+  }
+  .card .t { font-weight: 600; }
+  .card .dw { font-size: 12px; color: var(--text-2); margin-top: 4px; }
+  .card .r { font-size: 12px; color: var(--text-2); margin-top: 6px; white-space: pre-wrap; word-break: break-word; border-top: 1px solid var(--border); padding-top: 6px; }
+  .card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .st {
+    font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: var(--r-pill);
+    background: var(--surface-2); color: var(--text-2);
+  }
+  .st.in_progress, .st.working { background: var(--accent-soft); color: var(--accent-text); }
+  .st.done, .st.finished { background: var(--ok-soft); color: var(--ok); }
+  .st.checking, .st.blocked { background: var(--warn-soft); color: var(--warn); }
+  .st.denied, .st.failed, .st.cancelled { background: var(--bad-soft); color: var(--bad); }
+  .chk { font-size: 12px; margin-top: 6px; color: var(--text-2); }
+  .chk code { font-family: ui-monospace, monospace; font-size: 11.5px; background: var(--surface); border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+  .chk.passed { color: var(--ok); }
+  .chk.failed { color: var(--bad); }
+  details.done-tasks { margin-top: 10px; }
+  details.done-tasks summary { cursor: pointer; font-size: 12px; color: var(--text-2); font-weight: 600; margin-bottom: 8px; }
+
+  /* Full member control cards inside Crew tab */
+  .member {
+    padding: 10px 11px; border-radius: var(--r-sm); background: var(--floor);
+    border: 1px solid var(--border); margin-bottom: 8px;
+  }
+  .member.highlight { border-color: var(--accent); }
+  .member .top { display: flex; align-items: center; gap: 8px; }
+  .member .name { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .member .state { font-size: 11.5px; color: var(--text-2); }
+  .member .model { font-size: 12px; margin-top: 5px; display: flex; align-items: center; gap: 6px; }
+  .member .src { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--surface-2); color: var(--text-3); }
+  .member .src.logs { background: var(--ok-soft); color: var(--ok); }
+  .member .doing { font-size: 12px; color: var(--text-2); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); }
+  .badge.paused { background: var(--warn-soft); color: var(--warn); }
+  .api-badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--ok-soft); color: var(--ok); }
+  .rank { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); }
+  .meters { margin-top: 8px; display: grid; gap: 4px; }
+  .meter { display: grid; grid-template-columns: 52px 1fr 44px; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+  .meter .bar { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--border-subtle); }
+  .meter .bar i { display: block; height: 100%; background: var(--ok); }
+  .meter.warn .bar i { background: var(--warn); }
+  .meter.bad .bar i { background: var(--bad); }
+  .meter .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); font-weight: 600; }
+  .meter-note { font-size: 11px; color: var(--text-3); margin-top: 4px; }
+  .ctxwarn { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); font-size: 12px; }
+  .more { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 12px; color: var(--text-2); display: none; }
+  .member.open .more { display: block; }
+  .more .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+  .more .meta-box { padding: 5px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+  .more .meta-box small { display: block; font-size: 10.5px; color: var(--text-3); }
+  .more .row { margin-top: 6px; }
+  .caps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .cap { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 2px 8px; font-size: 11.5px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .stats {
+    margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm);
+    background: var(--floor); border: 1px solid var(--border);
+    display: grid; gap: 5px; font-size: 12px;
+  }
+  .stats > div { display: flex; justify-content: space-between; }
+
+  .search-input { width: 100%; padding: 5px 9px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--floor); font-size: 12.5px; }
+  .line { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border-subtle); background: var(--floor); margin-bottom: 5px; font-size: 12.5px; }
+  .line.decision { font-weight: 600; border-left: 2px solid var(--accent); }
+  .textblock { padding: 8px 10px; border-radius: var(--r-sm); background: var(--floor); border: 1px solid var(--border); font-size: 12.5px; white-space: pre-wrap; color: var(--text-2); }
+  .memgroup summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 4px; font-weight: 700; color: var(--text-3); }
+  .assets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .assets a { display: block; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .assets img, .assets .file { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); display: grid; place-items: center; background: var(--floor); margin-bottom: 3px; font-weight: 700; text-transform: uppercase; }
+  .tl { font-size: 12px; padding: 5px 0; border-bottom: 1px solid var(--border-subtle); }
+  .tl .when { font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--text-3); margin-right: 6px; }
+  .empty { font-size: 12.5px; color: var(--text-3); padding: 14px 6px; text-align: center; }
+
+  /* ---------------- Overlays, dialogs, viewer, toast ---------------- */
+  #drop {
+    position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
+    background: rgba(11, 12, 15, .72); color: #fff; font-size: 18px; font-weight: 700;
+    border: 3px dashed var(--accent);
+  }
+  #drop.on { display: grid; }
+  #viewer {
+    position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(9, 10, 13, .92); padding: 20px;
+  }
+  #viewer.on { display: flex; }
+  #viewer .bar { position: fixed; top: 14px; right: 18px; display: flex; gap: 10px; align-items: center; }
+  #viewer img { max-width: 92vw; max-height: 82vh; border-radius: 8px; border: 1px solid var(--border); }
+  #viewer .cap { margin-top: 10px; color: #E4E4E7; font-size: 13px; }
+  dialog {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg); padding: 18px 20px; width: min(560px, 94vw);
+    max-height: 88vh; overflow-y: auto; box-shadow: var(--shadow);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .55); }
+  dialog h2 { margin: 0 0 10px; font-size: 16px; }
+  dialog label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-2); margin: 10px 0 4px; }
+  dialog label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; cursor: pointer; }
+  dialog input[type="text"], dialog input[type="number"], dialog input[type="password"], dialog textarea, dialog select {
+    width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--floor);
+  }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .copyrow { display: flex; gap: 6px; }
+  .copyrow input { flex: 1; }
+  .steps { padding-left: 18px; color: var(--text-2); }
   .diff {
-    font: 12px/1.45 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    white-space: pre; overflow: auto; max-height: 65vh;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px;
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+    overflow: auto; max-height: 60vh; padding: 10px; border-radius: var(--r-sm);
+    background: var(--floor); border: 1px solid var(--border);
   }
   .diff .add { color: var(--ok); }
   .diff .del { color: var(--bad); }
   .diff .hunk { color: var(--accent-text); }
-  .tl { font-size: 12px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
-  .tl .when { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 6px; }
-  .line { font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
-  .line:last-child { border-bottom: 0; }
-  .line.decision { font-weight: 600; }
-  .memgroup summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 4px; font-weight: 600; color: var(--text-3); }
-  .assets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .assets a { display: block; font-size: 11px; color: var(--text-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .assets img, .assets .file {
-    width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm);
-    border: 1px solid var(--border); background: var(--surface-2); display: block; margin-bottom: 3px;
-  }
-  .assets .file { display: grid; place-items: center; font-size: 11px; color: var(--text-3); text-transform: uppercase; font-weight: 600; }
-  .textblock {
-    white-space: pre-wrap; font-size: 13px; padding: 9px 10px;
-    border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border);
-  }
-  .empty { color: var(--text-3); font-size: 12.5px; padding: 6px 0; }
-  details.done-tasks summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; margin: 8px 0; font-weight: 500; }
-  .search-input {
-    width: 100%; padding: 6px 9px; border: 1px solid var(--border);
-    border-radius: var(--r-sm); background: var(--surface-2); font-size: 12.5px; margin-bottom: 8px;
-  }
-  .search-input:focus { background: var(--surface); }
-
-  /* ---------------- Overlays, Toast, Viewer, Dialogs ---------------- */
   .toast {
-    position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); z-index: 30;
-    background: var(--surface); border: 1px solid var(--border-strong); color: var(--text);
-    border-radius: var(--r-md); padding: 9px 14px; box-shadow: var(--shadow);
-    font-size: 13px; max-width: min(560px, 92vw); cursor: pointer;
+    position: fixed; bottom: 20px; right: 20px; z-index: 80; max-width: 440px;
+    padding: 10px 14px; border-radius: var(--r-md); background: var(--surface);
+    border: 1px solid var(--border-strong); border-left: 3px solid var(--accent);
+    box-shadow: var(--shadow); font-size: 13px; cursor: pointer;
   }
-  .toast.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
-  #drop {
-    position: fixed; inset: 0; background: var(--accent-soft); opacity: .94;
-    border: 2px dashed var(--accent); display: none; place-items: center;
-    font-size: 18px; font-weight: 600; color: var(--accent-text); z-index: 20;
-  }
-  #drop.on { display: grid; }
-  #viewer {
-    position: fixed; inset: 0; z-index: 40; background: rgba(9, 9, 11, .88);
-    display: none; place-items: center; padding: 28px; cursor: zoom-out;
-  }
-  #viewer.on { display: grid; }
-  #viewer img { max-width: 100%; max-height: calc(100vh - 96px); border-radius: var(--r-md); box-shadow: var(--shadow); cursor: default; background: #fff; }
-  #viewer .bar { position: fixed; top: 14px; right: 16px; display: flex; gap: 8px; }
-  #viewer .bar a, #viewer .bar button {
-    background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: var(--r-sm); padding: 5px 11px; text-decoration: none; font-size: 12.5px; font-weight: 500;
-  }
-  #viewer .cap { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); color: #F4F4F5; font-size: 13px; }
+  .toast.bad { border-left-color: var(--bad); color: var(--bad); }
 
-  dialog {
-    border: 1px solid var(--border); border-radius: var(--r-lg);
-    background: var(--surface); color: var(--text); box-shadow: var(--shadow);
-    padding: 20px; width: min(560px, calc(100vw - 32px));
+  /* ---------------- 6. PHONE LAYOUT (<= 900px) ---------------- */
+  .mobile-table { display: none; }
+  .mobile-nav {
+    display: none; flex: none; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    padding: 6px 10px; border-top: 1px solid var(--border); background: var(--surface);
   }
-  dialog::backdrop { background: rgba(9, 9, 11, .55); }
-  dialog h2 { margin: 0 0 10px; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
-  dialog label { display: block; font-size: 12px; color: var(--text-2); margin: 12px 0 4px; font-weight: 500; }
-  dialog input[type=text], dialog input[type=password], dialog input[type=number], dialog select, dialog textarea {
-    width: 100%; padding: 7px 9px; border: 1px solid var(--border);
-    border-radius: var(--r-sm); background: var(--surface-2); font-size: 13px;
-  }
-  dialog input:focus, dialog select:focus, dialog textarea:focus { background: var(--surface); }
-  dialog textarea { min-height: 96px; resize: vertical; }
-  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-  .copyrow { display: flex; gap: 6px; margin-top: 6px; }
-  .copyrow input { flex: 1; min-width: 0; font: 12px "JetBrains Mono", ui-monospace, monospace; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
-  .steps { padding-left: 18px; margin: 10px 0 0; font-size: 13px; color: var(--text-2); }
-  .steps li { margin-bottom: 6px; }
-  .steps code { font: 12px "JetBrains Mono", ui-monospace, monospace; background: var(--surface-2); border: 1px solid var(--border-subtle); padding: 1px 5px; border-radius: 4px; }
-  .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .mobile-nav button { border: 0; background: transparent; padding: 7px 6px; color: var(--text-2); font-weight: 600; font-size: 12.5px; }
+  .mobile-nav button.on { background: var(--surface-2); color: var(--text); }
 
-  /* ---------------- Responsive breakpoints ---------------- */
-  @media (max-width: 1199px) {
-    main { grid-template-columns: 232px minmax(0, 1fr) 280px; }
-  }
-  @media (max-width: 959px) {
-    .mobile-nav { display: flex; }
-    main { display: block; position: relative; }
-    aside.left, .chatpane, aside.right {
-      display: none; height: 100%; width: 100%; border: 0;
+  @media (max-width: 900px) {
+    header { padding: 0 10px; gap: 5px; }
+    .hide-sm, .btn-lbl, #teamTalkBtn, header .spacer { display: none !important; }
+    .brand { flex: 1; min-width: 0; }
+    #roomName { max-width: none; }
+    #inviteBtn, #publicBtn, #pauseBtn, #themeBtn, #settingsBtn { padding: 5px; width: 30px; height: 30px; }
+    #workspaceBtn { padding: 5px 7px; height: 30px; }
+    #publicBtn .dot { position: absolute; top: 4px; right: 4px; }
+    #publicBtn { position: relative; }
+    .table-zone { display: none; }
+    .mobile-table {
+      display: flex; flex-direction: column; gap: 8px; flex: none;
+      padding: 8px 10px; background: var(--floor); border-bottom: 1px solid var(--border);
     }
-    body[data-pane="chat"] .chatpane { display: flex; }
-    body[data-pane="team"] aside.left { display: flex; }
-    body[data-pane="work"] aside.right { display: flex; }
-    header .hide-sm { display: none; }
-  }
-  @media (max-width: 640px) {
-    header { flex-wrap: nowrap; height: 48px; min-height: 48px; padding: 6px 10px; gap: 5px; overflow: hidden; }
-    .brand { min-width: 0; margin-right: 0; gap: 6px; font-size: 14px; }
-    #roomName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-    #leadPill, #updatePill { display: none !important; }
-    header button .btn-lbl { display: none; }
-    header button { width: 30px; height: 30px; padding: 6px; gap: 0; flex: none; }
-    header #publicBtn { width: auto; padding: 6px 7px; gap: 4px; }
-    .filters { padding: 8px 10px; }
-    #feed { padding: 10px 10px 6px; }
-    form.composer { margin: 0 10px 10px; }
-    .working-strip { padding: 4px 12px 6px; }
-    .notice, details.updates { margin-left: 10px; }
-    .notice.important { max-width: calc(100% - 20px); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    .mob-pulse {
+      display: none; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: var(--r-pill); background: var(--accent-soft); border: 1px solid var(--accent-border);
+      color: var(--accent-text); font-size: 11.5px; font-weight: 600;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .mob-pulse.on { display: flex; }
+    .mob-pulse i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: calmDot 1.1s infinite; }
+    .mob-seats { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; align-items: flex-start; }
+    .mob-seat {
+      flex: 0 0 162px; padding: 8px; border-radius: var(--r-md);
+      background: var(--surface); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .mob-seat.working { border-color: var(--accent-border); }
+    .mob-seat-top { display: flex; align-items: center; gap: 7px; }
+    .mob-seat .av-ring { width: 40px; height: 40px; }
+    .mob-seat .ring-svg { width: 40px; height: 40px; }
+    .mob-seat .av-core { width: 28px; height: 28px; font-size: 11px; }
+    .mob-seat .tcard { width: 100%; }
+    .filters { padding: 6px 10px; }
+    .filter-meta { width: 100%; margin-left: 0; }
+    #chatSearch { flex: 1; width: auto; min-width: 100px; }
+    #feed { padding: 10px 12px; }
+    .needs-wrap { padding: 0 10px 6px; }
+    .composer-outer { padding: 6px 10px 8px; }
+    aside.sheet { position: absolute; inset: 0; width: 100%; border-left: 0; }
+    .mobile-nav { display: grid; }
+    body[data-mtab="table"] .briefing { display: none; }
+    body[data-mtab="table"] .mobile-table { flex: 1; overflow-y: auto; }
+    body[data-mtab="table"] .mob-seats { flex-wrap: wrap; }
+    body[data-mtab="table"] .mob-seat { flex: 1 1 155px; }
   }
 </style>
 </head>
-<body data-pane="chat">
+<body data-mtab="briefing">
 <header>
   <div class="brand">
     <span class="logo" aria-hidden="true">
-      <svg class="svg-ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>
+      <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
     </span>
     <span id="roomName">Crewroom</span>
   </div>
-  <span class="pill" id="leadPill"><span class="dot none"></span>Lead: -</span>
+  <span class="pill hide-sm" id="leadPill"><span class="dot none"></span>Lead: -</span>
   <span class="pill hide-sm" id="connPill"><span class="dot starting"></span>connecting</span>
   <span class="pill" id="updatePill" style="display:none;cursor:pointer" title="Click to see how to update"></span>
+  <button class="talk-pill" id="teamTalkBtn" type="button" title="AI-to-AI background talk">
+    <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <span>Team talk</span>
+    <span class="cnt-badge" id="talkCnt"></span>
+  </button>
+  <button id="workspaceBtn" type="button" title="Crew, Tasks, Files, Notes &amp; Activity">
+    <svg class="svg-ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    <span class="btn-lbl">Workspace</span>
+    <span class="cnt-badge subtle" id="workCnt"></span>
+  </button>
   <span class="spacer"></span>
   <button class="primary" id="inviteBtn" title="Invite AI" aria-label="Invite AI">
     <svg class="svg-ic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
@@ -723,67 +991,130 @@
 </header>
 <div class="pausebar" id="pausebar">The team is paused. Agents finish their current step and wait.</div>
 <div class="warnbar" id="warnbar"></div>
-<nav class="mobile-nav" aria-label="Workspace sections">
-  <button type="button" class="on" data-pane-btn="chat">Chat</button>
-  <button type="button" data-pane-btn="team">Team <span class="m-badge" id="mTeamBadge"></span></button>
-  <button type="button" data-pane-btn="work">Workspace <span class="m-badge" id="mWorkBadge"></span></button>
-</nav>
-<main>
-  <aside class="left">
-    <h3>Team <span class="faint" id="teamCount"></span></h3>
-    <div id="members"></div>
-    <div class="stats" id="stats"></div>
-  </aside>
 
-  <section class="chatpane">
-    <div class="filters">
-      <div class="filter-chips" role="group" aria-label="Message filter">
-        <button class="chip on" data-filter="all">All</button>
-        <button class="chip" data-filter="chat">Chat</button>
-        <button class="chip" data-filter="tasks">Tasks</button>
-        <button class="chip" data-filter="updates">Updates</button>
+<div class="shell">
+  <div class="workspace">
+    <!-- ==================== 1. THE CREW TABLE (Desktop) ==================== -->
+    <section class="table-zone" aria-label="Crew Table">
+      <svg class="floor-bg" aria-hidden="true">
+        <defs><pattern id="studioDots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="var(--floor-dot)"/></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#studioDots)"/>
+      </svg>
+      <div class="table-stage" id="tableStage">
+        <svg class="arc-layer" id="arcLayer"></svg>
+        <div id="arcBubbles"></div>
+
+        <div class="seats-top" id="seatsTop"></div>
+        <div class="seats-left" id="seatsLeft"></div>
+
+        <div class="table-surface">
+          <div class="table-inner-grid">
+            <div class="table-tasks-col" id="tableTasksLeft"></div>
+            <button class="shipped-pile" type="button" id="shippedPile" title="Click to view shipped tasks">
+              <div class="sp-top"><span>Shipped</span><span class="sp-cnt" id="shippedCnt">0</span></div>
+              <div class="sp-card" id="shippedTop">No shipped tasks yet</div>
+              <div class="sp-sub" id="shippedSub">Completed work lands here</div>
+            </button>
+            <div class="table-tasks-col" id="tableTasksRight"></div>
+          </div>
+        </div>
+
+        <div class="seats-right" id="seatsRight"></div>
+
+        <div class="table-bottom">
+          <span class="table-hint hide-sm" id="tableHint">Click a seat to @mention · Drag a task card to reassign</span>
+          <div class="human-seat" data-seat="You">
+            <div class="human-av" id="humanAv">YO</div>
+            <span style="font-weight:700;font-size:13px" id="humanSeatName">You</span>
+            <span class="faint" style="font-size:11.5px" id="teamCount"></span>
+          </div>
+          <div class="table-actions">
+            <button class="small" type="button" id="tableNewTaskBtn">+ Task</button>
+          </div>
+        </div>
       </div>
-      <div class="filter-meta">
-        <input type="search" id="chatSearch" placeholder="Search chat…" aria-label="Search chat">
-        <span class="faint" id="msgCount"></span>
-        <span class="faint" id="chapterInfo"></span>
-        <button class="small" id="chapterBtn" title="Archive this chat and continue from a summary. AIs are asked to save a checkpoint and move to a fresh conversation, which cuts their token use.">
-          <svg class="svg-ic" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          New chapter
-        </button>
+    </section>
+
+    <!-- ==================== PHONE SEAT STRIP ==================== -->
+    <section class="mobile-table" aria-label="Crew seats">
+      <button type="button" class="mob-pulse" id="mobPulse"><i></i><span id="mobPulseTxt"></span></button>
+      <div class="mob-seats" id="mobSeats"></div>
+    </section>
+
+    <!-- ==================== 2. BRIEFING (Human-facing feed) ==================== -->
+    <section class="briefing" aria-label="Briefing">
+      <div class="filters">
+        <span class="brief-kicker hide-sm">Briefing</span>
+        <div class="filter-chips" role="group" aria-label="Briefing filter">
+          <button class="chip on" data-filter="highlights">Highlights</button>
+          <button class="chip" data-filter="all">Everything</button>
+          <button class="chip" data-filter="decisions">Decisions</button>
+        </div>
+        <div class="filter-meta">
+          <input type="search" id="chatSearch" placeholder="Search briefing…" aria-label="Search briefing">
+          <span class="faint hide-sm" id="msgCount"></span>
+          <span class="faint hide-sm" id="chapterInfo"></span>
+          <button class="small" id="chapterBtn" title="Archive this chat and continue from a summary.">
+            <svg class="svg-ic" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span class="hide-sm">New chapter</span>
+          </button>
+        </div>
       </div>
+
+      <div id="feed"><button class="small" id="older">Load older messages</button></div>
+      <button type="button" id="jump">New messages ↓</button>
+
+      <!-- Centered calm NEEDS YOU tray -->
+      <div class="needs-wrap" id="approvals"></div>
+
+      <!-- Docked Composer -->
+      <div class="composer-outer">
+        <div class="mention-pop" id="mentionPop"></div>
+        <form class="composer" id="composer">
+          <div class="tray" id="tray"></div>
+          <textarea id="text" rows="1" placeholder="Message the crew…"></textarea>
+          <div class="composer-bar">
+            <select id="to" aria-label="Send to"><option value="">Everyone</option></select>
+            <div class="at-chips hide-sm" id="atChips"></div>
+            <span class="spacer"></span>
+            <button class="ghost icon-btn" type="button" id="attachBtn" title="Attach files (or paste / drop)" aria-label="Attach files">
+              <svg class="svg-ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button class="ghost icon-btn" type="button" id="reportBtn" title="Test report for the lead" aria-label="Test report">
+              <svg class="svg-ic" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6.5L5.2 17.6A2 2 0 0 0 6.9 21h10.2a2 2 0 0 0 1.7-3.4L14 9.5V3"/></svg>
+            </button>
+            <button class="primary" type="submit">Send</button>
+          </div>
+        </form>
+        <input type="file" id="fileInput" multiple hidden>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== 3. COLLAPSIBLE SIDE SHEET ==================== -->
+  <aside class="sheet closed" id="sideSheet" aria-label="Room details">
+    <div class="sheet-head">
+      <strong id="sheetHeading" style="font-size:13.5px">Team talk</strong>
+      <span class="spacer"></span>
+      <button class="small ghost" type="button" id="closeSheetBtn" aria-label="Close panel">Close ✕</button>
     </div>
-    <div id="feed"><button class="small" id="older">Load older messages</button></div>
-    <button type="button" id="jump">New messages ↓</button>
-    <div class="working-strip" id="working"></div>
-    <div class="mention-pop" id="mentionPop"></div>
-    <form class="composer" id="composer">
-      <div class="tray" id="tray"></div>
-      <textarea id="text" rows="1" placeholder="Message the team…  @ to mention · Shift+Enter for a new line"></textarea>
-      <div class="composer-bar">
-        <select id="to" aria-label="Send to"><option value="">Everyone</option></select>
-        <span class="spacer"></span>
-        <button class="ghost icon-btn" type="button" id="attachBtn" title="Attach files (or paste / drop them): they are sent with your message" aria-label="Attach files">
-          <svg class="svg-ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-        </button>
-        <button class="ghost icon-btn" type="button" id="reportBtn" title="Test report for the lead: what worked, what failed, screenshots" aria-label="Test report">
-          <svg class="svg-ic" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6.5L5.2 17.6A2 2 0 0 0 6.9 21h10.2a2 2 0 0 0 1.7-3.4L14 9.5V3"/></svg>
-        </button>
-        <button class="primary" type="submit">Send</button>
-      </div>
-    </form>
-    <input type="file" id="fileInput" multiple hidden>
-  </section>
-
-  <aside class="right">
-    <div class="approvals" id="approvals"></div>
     <div class="tabs" role="tablist">
-      <button class="on" data-tab="tasks">Tasks<span class="count" id="cTasks"></span></button>
+      <button class="on" data-tab="talk">Talk<span class="count" id="cTalk"></span></button>
+      <button data-tab="crew">Crew<span class="count" id="cCrew"></span></button>
+      <button data-tab="tasks">Tasks<span class="count" id="cTasks"></span></button>
       <button data-tab="files">Files<span class="count" id="cFiles"></span></button>
       <button data-tab="notes">Notes</button>
       <button data-tab="log">Activity</button>
     </div>
-    <div class="tab on" id="tab-tasks">
+    <div class="tab on" id="tab-talk">
+      <div class="pair-banner" id="pairBanner"><span id="pairLabel"></span><span class="spacer"></span><button class="small" type="button" id="clearPairBtn">Show all</button></div>
+      <div id="talkList"></div>
+    </div>
+    <div class="tab" id="tab-crew">
+      <div id="members"></div>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div class="tab" id="tab-tasks">
       <div class="row" style="margin-bottom:8px"><span class="muted" style="font-size:12.5px">Work handed between AIs</span><span class="spacer"></span><button class="small" id="newTaskBtn">+ New task</button></div>
       <div id="tasks"></div>
     </div>
@@ -798,14 +1129,14 @@
       <div class="faint" id="summaryMeta" style="font-size:11.5px;margin:4px 0 12px"></div>
       <h3>Brief <button class="small" id="briefBtn">Edit</button></h3>
       <div class="textblock" id="brief" style="margin-bottom:12px"></div>
-      <h3>Memory <span class="faint" id="memCount"></span><button class="small" id="memImportBtn" title="Paste a memory file (e.g. the lead's notes about the project): one memory per bullet">Import</button><button class="small" id="memAddBtn" style="margin-left:4px">+ Add</button></h3>
+      <h3>Memory <span class="faint" id="memCount"></span><button class="small" id="memImportBtn" title="Paste a memory file">Import</button><button class="small" id="memAddBtn" style="margin-left:4px">+ Add</button></h3>
       <input type="search" id="memSearch" class="search-input" placeholder="Search memory…">
       <div id="memory" style="margin-bottom:12px"></div>
       <h3>Decisions &amp; notes</h3>
       <div id="notes"></div>
     </div>
     <div class="tab" id="tab-log">
-      <h3>Team ledger <span class="faint" style="text-transform:none;letter-spacing:0">who did what, kept across chapters</span></h3>
+      <h3>Team ledger <span class="faint" style="text-transform:none;letter-spacing:0">kept across chapters</span></h3>
       <input type="search" id="logSearch" class="search-input" placeholder="Filter: an AI, a task (T4) or a file…">
       <div id="ledger" style="margin-bottom:14px"></div>
       <h3>Toolbox <span class="faint" id="toolCount"></span><button class="small" id="toolAddBtn">+ Add</button></h3>
@@ -814,7 +1145,14 @@
       <div id="commands"></div>
     </div>
   </aside>
-</main>
+</div>
+
+<nav class="mobile-nav" aria-label="Mobile sections">
+  <button type="button" class="on" data-mtab="briefing">Briefing</button>
+  <button type="button" data-mtab="table">Table <span id="mTableBadge"></span></button>
+  <button type="button" data-mtab="talk">Talk <span id="mTalkBadge"></span></button>
+</nav>
+
 <div id="drop">Drop to attach to your message</div>
 
 <dialog id="inviteDlg">
@@ -939,13 +1277,15 @@ const KEY = new URLSearchParams(location.search).get('key');
 const base = `/r/${CODE}`;
 let state = null;
 let messages = [];
-let filter = 'all';
+let filter = 'highlights';
 let openMembers = new Set();
+let pairFilter = null; // null or [nameA, nameB]
+let activeArc = null;
+let lastShippedCount = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const palette = ['#b46a2c', '#3b6cc4', '#2d8a5e', '#7c52b8', '#b8483f', '#258793', '#977a2e', '#b34b76'];
+const palette = ['#b46a2c', '#2563eb', '#0d9488', '#7c3aed', '#b8483f', '#258793', '#977a2e', '#b34b76'];
 const hashColor = (name) => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % palette.length; };
-// Members keep their hashed colour unless an earlier member already has it: then the next free one.
 let colorMap = new Map();
 const assignColors = (members) => {
   const used = new Set();
@@ -961,11 +1301,11 @@ const colorOf = (name) => colorMap.get(name) || palette[hashColor(name)];
 const ago = (ts) => { if (!ts) return 'never'; const s = Math.max(0, Math.round((Date.now() - ts) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const until = (ts) => { if (!ts) return ''; const m = Math.round((ts - Date.now()) / 60000); if (m <= 0) return 'resets now'; return m < 60 ? `resets in ${m}m` : m < 2880 ? `resets in ${Math.floor(m / 60)}h ${m % 60}m` : `resets ${new Date(ts).toLocaleDateString(undefined, { weekday: 'short' })}`; };
 const ktok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0));
-const STATE_LABEL = { working: 'working', listening: 'listening', idle: 'idle', away: 'away', offline: 'not connected' };
+const STATE_LABEL = { working: 'working', listening: 'listening', idle: 'idle', away: 'away', offline: 'offline' };
 const TASK_LABEL = { assigned: 'assigned', in_progress: 'working', open: 'open', done: 'done', blocked: 'blocked', cancelled: 'cancelled', checking: 'checking' };
-// Two letters, so Claude / ChatGPT / Codex don't all look like "C".
 const initials = (name) => { const w = String(name || '?').trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).replace(/^./, (c) => c.toUpperCase()); };
 const memberByName = (name) => state?.members.find((m) => m.name === name);
+const myName = () => state?.settings?.humanName || 'Human';
 const avatar = (name, status, cls = '') => {
   const url = name !== 'You' && memberByName(name)?.avatar;
   const inner = url ? `<img src="${esc(url)}" alt="">` : esc(initials(name));
@@ -977,8 +1317,9 @@ const ICON_TRASH = '<svg class="svg-ic" style="width:14px;height:14px" viewBox="
 const ICON_GLOBE = '<svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
 const ICON_PAUSE = '<svg class="svg-ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
 const ICON_PLAY = '<svg class="svg-ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+const ICON_CHAIR = '<svg class="svg-ic" style="width:20px;height:20px" viewBox="0 0 24 24"><path d="M7 18v-5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v5M5 13h14M9 11V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v5"/></svg>';
+const ICON_EARS = '<svg class="svg-ic" style="width:11px;height:11px" viewBox="0 0 24 24"><path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/></svg>';
 
-// Cache last rendered HTML per container so unchanged panels never wipe DOM / selection / scroll.
 const htmlCache = new Map();
 function setHtml(el, html) {
   if (!el || htmlCache.get(el) === html) return false;
@@ -1046,21 +1387,80 @@ $('themeBtn').onclick = () => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeIcon);
 syncThemeIcon();
 
-// ---------------- Mobile pane switcher ----------------
-document.querySelectorAll('[data-pane-btn]').forEach((b) => {
-  b.onclick = () => {
-    document.body.dataset.pane = b.dataset.paneBtn;
-    document.querySelectorAll('[data-pane-btn]').forEach((x) => x.classList.toggle('on', x === b));
-  };
-});
+// ---------------- Side Sheet & Mobile Tabs ----------------
+const SHEET_TITLES = { talk: 'Team talk', crew: 'Crew', tasks: 'Tasks', files: 'Files & edits', notes: 'Notes & memory', log: 'Activity & tools' };
+function openSheet(tab, { pair = null, member = null, openDone = false } = {}) {
+  $('sideSheet').classList.remove('closed');
+  if (tab === 'talk') {
+    pairFilter = pair;
+    renderTalkSheet();
+  }
+  if (member) {
+    openMembers.add(member);
+    if (state) renderCrewTab();
+  }
+  selectSheetTab(tab);
+  if (openDone) {
+    const d = $('tasks').querySelector('details.done-tasks');
+    if (d) d.open = true;
+  }
+  if (member) {
+    const card = $('members').querySelector(`.member[data-member="${CSS.escape(member)}"]`);
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      card.classList.add('highlight');
+      setTimeout(() => card.classList.remove('highlight'), 1400);
+    }
+  }
+  redrawActiveArc();
+}
+function closeSheet() {
+  $('sideSheet').classList.add('closed');
+  if (document.body.dataset.mtab === 'talk') setMobileTab('briefing');
+  redrawActiveArc();
+}
+function selectSheetTab(tab) {
+  $('sheetHeading').textContent = SHEET_TITLES[tab] || 'Workspace';
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x.id === `tab-${tab}`));
+  if (tab === 'log') loadLedger();
+}
+$('teamTalkBtn').onclick = () => {
+  const closed = $('sideSheet').classList.contains('closed');
+  if (!closed && document.querySelector('#tab-talk.on') && !pairFilter) closeSheet();
+  else openSheet('talk', { pair: null });
+};
+$('workspaceBtn').onclick = () => {
+  const closed = $('sideSheet').classList.contains('closed');
+  if (!closed && !document.querySelector('#tab-talk.on')) closeSheet();
+  else openSheet('tasks');
+};
+$('closeSheetBtn').onclick = closeSheet;
+$('clearPairBtn').onclick = () => { pairFilter = null; renderTalkSheet(); };
+$('shippedPile').onclick = () => openSheet('tasks', { openDone: true });
+$('mobPulse').onclick = () => openSheet('talk', { pair: null });
 
-async function post(path, body) {
+function setMobileTab(tab) {
+  document.body.dataset.mtab = tab;
+  document.querySelectorAll('[data-mtab]').forEach((x) => x.classList.toggle('on', x.dataset.mtab === tab));
+  if (tab === 'talk') openSheet('talk', { pair: null });
+  else $('sideSheet').classList.add('closed');
+}
+document.querySelectorAll('[data-mtab]').forEach((b) => { b.onclick = () => setMobileTab(b.dataset.mtab); });
+
+// ---------------- API & SSE ----------------
+async function post(path, body, { silent = false } = {}) {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-key': KEY }, body: JSON.stringify(body || {}) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { toast(data.error || res.statusText, true); throw new Error(data.error); }
+  if (!res.ok) {
+    if (!silent) toast(data.error || res.statusText, true);
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
-const act = (action, body) => post(`${base}/api/${action}`, body);
+const act = (action, body, opts) => post(`${base}/api/${action}`, body, opts);
 
 let eventSource = null;
 function connect() {
@@ -1075,21 +1475,328 @@ function connect() {
     const fresh = data.messages || [];
     state = data;
     assignColors(data.members || []);
-    if (data.reset) { messages = fresh; renderFeed(true); }
-    else if (fresh.length) { messages.push(...fresh); appendMessages(fresh); }
-    if (!data.reset) updateMeta(data.meta);
+    if (data.reset) {
+      messages = fresh;
+      render();
+      renderFeed(true);
+      renderTalkSheet();
+    } else {
+      if (fresh.length) {
+        messages.push(...fresh);
+        appendMessages(fresh);
+      }
+      updateMeta(data.meta);
+      render();
+      if (fresh.some((m) => m.team)) {
+        renderTalkSheet();
+        const latestTeam = [...fresh].reverse().find((m) => m.team && !m.deleted);
+        if (latestTeam) triggerTeamArc(latestTeam);
+      }
+    }
     if (messages.length > 3000) messages.splice(0, messages.length - 3000);
-    render();
   };
 }
 
-// ---------------- feed ----------------
+// ---------------- Crew Table: Seats, Usage Arcs, Tasks, Drag-to-Reassign, Live Arcs ----------------
+function usageRingSvg(m) {
+  const u = m.usage;
+  const ctxPct = typeof u?.contextPct === 'number' ? Math.max(0, Math.min(100, u.contextPct)) : null;
+  const usePct = Math.max(typeof u?.session?.used === 'number' ? u.session.used : 0, typeof u?.weekly?.used === 'number' ? u.weekly.used : 0);
+  const hasUse = typeof u?.session?.used === 'number' || typeof u?.weekly?.used === 'number';
+  const r1 = 25, c1 = 2 * Math.PI * r1;
+  const r2 = 21.5, c2 = 2 * Math.PI * r2;
+  const ctxCls = ctxPct >= 90 ? 'bad' : ctxPct >= 75 ? 'warn' : '';
+  const useCls = usePct >= 90 ? 'bad' : usePct >= 75 ? 'warn' : '';
+  return `<svg class="ring-svg" viewBox="0 0 58 58" aria-hidden="true">
+    <circle class="ring-track" cx="29" cy="29" r="${r1}"/>
+    ${ctxPct !== null ? `<circle class="ring-ctx ${ctxCls}" cx="29" cy="29" r="${r1}" stroke-dasharray="${c1.toFixed(1)}" stroke-dashoffset="${(c1 * (1 - ctxPct / 100)).toFixed(1)}"/>` : ''}
+    ${hasUse ? `<circle class="ring-use ${useCls}" cx="29" cy="29" r="${r2}" stroke-dasharray="${c2.toFixed(1)}" stroke-dashoffset="${(c2 * (1 - Math.min(100, usePct) / 100)).toFixed(1)}"/>` : ''}
+  </svg>`;
+}
 
+function usageShortText(m) {
+  const u = m.usage;
+  const parts = [];
+  if (m.model) parts.push(m.model);
+  if (typeof u?.contextPct === 'number') parts.push(`${Math.round(u.contextPct)}% ctx`);
+  else if (u?.contextTokens) parts.push(`${ktok(u.contextTokens)} tok`);
+  return parts.join(' · ');
+}
+
+function seatHtml(m) {
+  const doing = m.activity || (m.status === 'working' ? m.lastAction : m.status === 'listening' ? 'ready' : '');
+  const stateTxt = m.status === 'working'
+    ? `working <span class="typing"><i></i><i></i><i></i></span>`
+    : ['idle', 'offline', 'away'].includes(m.status)
+      ? `${STATE_LABEL[m.status] || m.status} · <span data-ago="${m.lastSeen || ''}"></span>`
+      : (STATE_LABEL[m.status] || m.status);
+  const avInner = m.status === 'offline'
+    ? `<div class="empty-chair" title="Offline — empty chair">${ICON_CHAIR}</div>`
+    : `${usageRingSvg(m)}<div class="av-core" style="background:${m.avatar ? 'var(--surface-2)' : colorOf(m.name)}">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(initials(m.name))}</div>${m.status === 'working' ? '<div class="pulse-ring"></div>' : ''}${m.status === 'listening' ? `<span class="seat-badge" title="listening">${ICON_EARS}</span>` : m.status === 'working' ? '<span class="seat-badge" title="working">⚡</span>' : ''}`;
+  const modelLine = usageShortText(m);
+  return `<div class="seat ${m.status}${m.paused ? ' is-paused' : ''}" data-seat="${esc(m.name)}" title="Click to @${esc(m.name)} · Drag a task here to reassign">
+    ${m.unread && !['listening', 'working'].includes(m.status) ? `<span class="seat-unread" title="${m.unread} unread">${m.unread}</span>` : ''}
+    <button class="seat-more" type="button" data-open-member="${esc(m.name)}" title="Member details &amp; controls">⋯</button>
+    <div class="av-ring">${avInner}</div>
+    <div class="seat-name" style="color:${m.status === 'offline' ? 'var(--text-3)' : colorOf(m.name)}"><span>${esc(m.name)}</span>${m.role === 'lead' ? '<span class="lead-tag">Lead</span>' : ''}</div>
+    <div class="seat-state">${stateTxt}</div>
+    ${modelLine ? `<div class="seat-model" title="${esc(modelLine)}">${esc(modelLine)}</div>` : ''}
+    ${m.status !== 'offline' && doing ? `<div class="seat-act" title="${esc(doing)}">${esc(doing)}</div>` : ''}
+  </div>`;
+}
+
+// Distribute seats around the WHOLE table (top + left flank + right flank)
+function splitSeatZones(members) {
+  const n = members.length;
+  if (n <= 3) return { top: members, left: [], right: [] };
+  if (n === 4) return { left: [members[1]], top: [members[0], members[2]], right: [members[3]] };
+  if (n === 5) return { left: [members[1]], top: [members[0], members[2], members[3]], right: [members[4]] };
+  const left = [], top = [], right = [];
+  members.forEach((m, i) => {
+    if (i % 3 === 1 && left.length < 2) left.push(m);
+    else if (i % 3 === 2 && right.length < 2) right.push(m);
+    else top.push(m);
+  });
+  return { top, left, right };
+}
+
+function tableTaskCardHtml(t) {
+  const owner = t.owner || t.assigned_to || 'anyone';
+  const ownerCol = memberByName(owner) ? colorOf(owner) : 'var(--text-3)';
+  return `<div class="tcard" draggable="true" data-drag-task="${esc(t.id)}" data-open-task="${esc(t.id)}" title="${esc(t.title)} — drag to a seat to reassign">
+    <div class="tcard-h"><span class="tid">${esc(t.id)}</span><span class="towner" style="color:${ownerCol}">${esc(owner)}</span><span class="tstate ${t.status}">${TASK_LABEL[t.status] || t.status}</span></div>
+    <div class="tcard-t">${esc(t.title)}</div>
+  </div>`;
+}
+
+function renderTable(members, activeTasks, finishedTasks) {
+  const zones = splitSeatZones(members);
+  $('tableStage').classList.toggle('no-sides', !zones.left.length && !zones.right.length);
+  setHtml($('seatsTop'), zones.top.length ? zones.top.map(seatHtml).join('') : '<div class="empty" style="padding:4px">No AI at the table yet — click <b>Invite AI</b>.</div>');
+  setHtml($('seatsLeft'), zones.left.map(seatHtml).join(''));
+  setHtml($('seatsRight'), zones.right.map(seatHtml).join(''));
+
+  // Place open tasks onto the left & right tabletop zones (balanced around the center Shipped pile)
+  const leftOwners = new Set([...zones.left.map((m) => m.name), ...zones.top.slice(0, Math.ceil(zones.top.length / 2)).map((m) => m.name)]);
+  const leftTasks = [], rightTasks = [];
+  for (const t of activeTasks) {
+    const o = t.owner || t.assigned_to;
+    if (leftOwners.has(o) || (!rightTasks.length && leftTasks.length < rightTasks.length)) leftTasks.push(t);
+    else rightTasks.push(t);
+  }
+  // Rebalance if one side is overloaded while the other is empty
+  while (leftTasks.length > rightTasks.length + 1) rightTasks.push(leftTasks.pop());
+  while (rightTasks.length > leftTasks.length + 1) leftTasks.push(rightTasks.pop());
+  setHtml($('tableTasksLeft'), leftTasks.map(tableTaskCardHtml).join(''));
+  setHtml($('tableTasksRight'), rightTasks.map(tableTaskCardHtml).join(''));
+
+  // Center Shipped pile
+  $('shippedCnt').textContent = String(finishedTasks.length);
+  if (finishedTasks.length) {
+    const top = finishedTasks[0];
+    $('shippedTop').textContent = `${top.id} · ${top.title}`;
+    const stars = top.review?.rating ? '★'.repeat(top.review.rating) + ' · ' : '';
+    $('shippedSub').textContent = `${stars}${top.owner || top.assigned_to || 'done'}`;
+  } else {
+    $('shippedTop').textContent = 'No shipped tasks yet';
+    $('shippedSub').textContent = 'Completed work lands here';
+  }
+  if (lastShippedCount !== null && finishedTasks.length > lastShippedCount) {
+    const pile = $('shippedPile');
+    pile.classList.remove('bump'); void pile.offsetWidth; pile.classList.add('bump');
+  }
+  lastShippedCount = finishedTasks.length;
+
+  // Human seat
+  const hName = state?.settings?.humanName || 'You';
+  $('humanSeatName').textContent = hName;
+  $('humanAv').textContent = initials(hName);
+
+  // Mobile horizontal seats + swipeable task cards under each seat
+  const mobHtml = members.length ? members.map((m) => {
+    const mt = activeTasks.filter((t) => (t.owner || t.assigned_to) === m.name);
+    const sub = usageShortText(m) || (STATE_LABEL[m.status] || m.status);
+    return `<div class="mob-seat ${m.status}" data-seat="${esc(m.name)}">
+      <div class="mob-seat-top">
+        <div class="av-ring">${m.status === 'offline' ? `<div class="empty-chair" style="width:32px;height:32px">${ICON_CHAIR}</div>` : `${usageRingSvg(m)}<div class="av-core" style="background:${m.avatar ? 'var(--surface-2)' : colorOf(m.name)}">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(initials(m.name))}</div>`}</div>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:700;font-size:13px;color:${m.status === 'offline' ? 'var(--text-3)' : colorOf(m.name)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name)}</div>
+          <div style="font-size:11px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(STATE_LABEL[m.status] || m.status)}${m.usage?.contextPct != null ? ` · ${Math.round(m.usage.contextPct)}%` : m.usage?.contextTokens ? ` · ${ktok(m.usage.contextTokens)}` : ''}</div>
+        </div>
+        <button class="small ghost" style="padding:2px 5px" data-open-member="${esc(m.name)}" title="Details">⋯</button>
+      </div>
+      ${mt.length ? mt.slice(0, 2).map(tableTaskCardHtml).join('') : `<div style="font-size:11.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.activity || sub)}</div>`}
+    </div>`;
+  }).join('') : '<div class="empty" style="width:100%">No AI yet — tap Invite to bring one in.</div>';
+  setHtml($('mobSeats'), mobHtml);
+}
+
+// Live visual arc between two seats (ONLY for live incoming m.team messages)
+let arcClearTimer = null;
+function triggerTeamArc(m) {
+  const from = m.from;
+  let to = m.to && m.to !== 'everyone' ? m.to : null;
+  if (!to && state?.members?.length) {
+    const other = state.members.find((x) => x.name !== from && x.role === 'lead') || state.members.find((x) => x.name !== from);
+    to = other?.name || null;
+  }
+  const snippet = String(m.text || '').replace(/\s+/g, ' ').trim();
+  const shortTxt = snippet.length > 40 ? `${snippet.slice(0, 39)}…` : snippet;
+  // Mobile pulse strip
+  $('mobPulseTxt').textContent = `${from}${to ? ` → ${to}` : ''}: ${shortTxt}`;
+  $('mobPulse').classList.add('on');
+  if (!to) return;
+  activeArc = { from, to, text: shortTxt };
+  drawArc(activeArc);
+  clearTimeout(arcClearTimer);
+  arcClearTimer = setTimeout(() => {
+    const bub = $('arcBubbles').querySelector('.arc-bubble');
+    if (bub) bub.style.opacity = '0';
+    setTimeout(() => {
+      activeArc = null;
+      $('arcLayer').innerHTML = '';
+      $('arcBubbles').innerHTML = '';
+    }, 400);
+  }, 5500);
+}
+function drawArc(arc) {
+  const stage = $('tableStage');
+  const seat1 = stage.querySelector(`.seat[data-seat="${CSS.escape(arc.from)}"]`);
+  const seat2 = stage.querySelector(`.seat[data-seat="${CSS.escape(arc.to)}"]`);
+  const stRect = stage.getBoundingClientRect();
+  const tblRect = stage.querySelector('.table-surface')?.getBoundingClientRect();
+  if (!seat1 || !seat2 || !stRect.width || !tblRect) return;
+  const anchorOf = (seat) => {
+    const r = seat.getBoundingClientRect();
+    if (seat.closest('.seats-left')) return { x: r.right - stRect.left + 2, y: r.top + r.height / 2 - stRect.top };
+    if (seat.closest('.seats-right')) return { x: r.left - stRect.left - 2, y: r.top + r.height / 2 - stRect.top };
+    return { x: r.left + r.width / 2 - stRect.left, y: r.bottom - stRect.top + 2 };
+  };
+  const p1 = anchorOf(seat1);
+  const p2 = anchorOf(seat2);
+  const tblTop = tblRect.top - stRect.top;
+  const tblMidY = tblTop + tblRect.height * 0.24;
+  const mx = (p1.x + p2.x) / 2;
+  const my = Math.max(Math.max(p1.y, p2.y) + 28, tblMidY + 12);
+  const d = `M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}`;
+  $('arcLayer').innerHTML = `
+    <path class="arc-hit" d="${d}"/>
+    <path class="arc-line" d="${d}"/>
+    <circle class="arc-node" cx="${p1.x}" cy="${p1.y}" r="3.5"/>
+    <circle class="arc-node" cx="${p2.x}" cy="${p2.y}" r="3.5"/>
+  `;
+  $('arcLayer').querySelector('.arc-hit').onclick = () => openSheet('talk', { pair: [arc.from, arc.to] });
+  const bx = 0.25 * p1.x + 0.5 * mx + 0.25 * p2.x;
+  const by = 0.25 * p1.y + 0.5 * my + 0.25 * p2.y;
+  const bub = document.createElement('button');
+  bub.type = 'button';
+  bub.className = 'arc-bubble';
+  bub.style.left = `${Math.max(150, Math.min(stRect.width - 150, bx))}px`;
+  bub.style.top = `${Math.max(tblTop + 16, Math.min(stRect.height - 34, by))}px`;
+  bub.innerHTML = `<span class="pair">${esc(arc.from)} → ${esc(arc.to)}</span><span>${esc(arc.text)}</span>`;
+  bub.onclick = () => openSheet('talk', { pair: [arc.from, arc.to] });
+  $('arcBubbles').innerHTML = '';
+  $('arcBubbles').appendChild(bub);
+}
+function redrawActiveArc() { if (activeArc) requestAnimationFrame(() => drawArc(activeArc)); }
+addEventListener('resize', redrawActiveArc);
+
+// Float emoji from reactor's seat
+function floatReaction(name, emoji) {
+  const targetName = (name === myName() || name === 'Human' || name === 'You') ? 'You' : name;
+  const seat = $('tableStage').querySelector(`[data-seat="${CSS.escape(targetName)}"]`);
+  if (!seat) return;
+  const el = document.createElement('span');
+  el.className = 'float-rx';
+  el.textContent = emoji;
+  seat.appendChild(el);
+  setTimeout(() => el.remove(), 1400);
+}
+
+// Drag-to-reassign task cards onto seats
+let draggedTaskId = null;
+document.addEventListener('dragstart', (e) => {
+  const card = e.target.closest('[data-drag-task]');
+  if (!card) return;
+  draggedTaskId = card.dataset.dragTask;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/crewroom-task', draggedTaskId);
+});
+document.addEventListener('dragend', () => {
+  draggedTaskId = null;
+  document.querySelectorAll('.seat.drop-over').forEach((s) => s.classList.remove('drop-over'));
+});
+$('tableStage').addEventListener('dragover', (e) => {
+  if (!draggedTaskId) return;
+  const seat = e.target.closest('.seat[data-seat]');
+  if (!seat || seat.classList.contains('offline')) return;
+  e.preventDefault();
+  seat.classList.add('drop-over');
+});
+$('tableStage').addEventListener('dragleave', (e) => {
+  const seat = e.target.closest('.seat[data-seat]');
+  if (seat) seat.classList.remove('drop-over');
+});
+$('tableStage').addEventListener('drop', async (e) => {
+  if (!draggedTaskId) return;
+  const seat = e.target.closest('.seat[data-seat]');
+  if (!seat || seat.classList.contains('offline')) return;
+  e.preventDefault();
+  seat.classList.remove('drop-over');
+  const taskId = draggedTaskId;
+  const to = seat.dataset.seat;
+  draggedTaskId = null;
+  try {
+    await act('reassign_task', { task_id: taskId, to }, { silent: true });
+    toast(`Reassigned ${taskId} to ${to}.`);
+  } catch (err) {
+    if (err.status === 404 || /unknown action/i.test(err.message)) toast('Reassign coming soon');
+    else toast(err.message, true);
+  }
+});
+
+// ---------------- Team Talk Sheet (m.team messages) ----------------
+function renderTalkSheet() {
+  const allTeam = messages.filter((m) => m.team && !m.deleted);
+  const n = allTeam.length;
+  $('talkCnt').textContent = n ? String(n) : '';
+  $('cTalk').textContent = n ? String(n) : '';
+  if ($('mTalkBadge')) $('mTalkBadge').textContent = n ? `(${n})` : '';
+
+  const list = pairFilter
+    ? allTeam.filter((m) => (m.from === pairFilter[0] && m.to === pairFilter[1]) || (m.from === pairFilter[1] && m.to === pairFilter[0]))
+    : allTeam;
+  $('pairBanner').classList.toggle('on', !!pairFilter);
+  if (pairFilter) $('pairLabel').textContent = `${pairFilter[0]} ↔ ${pairFilter[1]} (${list.length})`;
+
+  const html = list.length ? list.slice().reverse().slice(0, 120).map((m) => `
+    <div class="talk-card">
+      <div class="talk-card-h">
+        <b style="color:${colorOf(m.from)}">${esc(m.from)}</b>
+        <span class="faint">→</span>
+        <b style="color:${m.to !== 'everyone' ? colorOf(m.to) : 'var(--text-2)'}">${esc(m.to)}</b>
+        ${m.reply_to ? `<span class="reply-chip">↩ #${m.reply_to}</span>` : ''}
+        <span class="faint" style="margin-left:auto">${new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+      </div>
+      <p>${linkify(esc(m.text))}</p>
+    </div>
+  `).join('') : '<div class="empty">No AI-to-AI team talk yet. Background messages between teammates appear here and arc across the table.</div>';
+  setHtml($('talkList'), html);
+}
+
+// ---------------- Briefing Feed (Human-facing only; NEVER m.team) ----------------
 const searchQ = () => ($('chatSearch')?.value || '').trim().toLowerCase();
+function matchesFilter(m) {
+  if (m.team) return false;
+  if (filter === 'all') return true;
+  if (filter === 'decisions') {
+    return m.kind === 'result' || (m.kind === 'system' && !m.quiet) || /\bdecision\b/i.test(m.text || '');
+  }
+  // highlights: Human messages, results, tasks, public chat, important notices (quiet system folds in messageNode)
+  return true;
+}
 const matches = (m) => (!searchQ() || `${m.from} ${m.to} ${m.text}`.toLowerCase().includes(searchQ())) && matchesFilter(m);
-const matchesFilter = (m) => filter === 'all' || (filter === 'chat' && (m.kind === 'chat')) || (filter === 'tasks' && (m.kind === 'task' || m.kind === 'result')) || (filter === 'updates' && m.kind === 'system');
 
-// "Today", "Yesterday" or a date between messages from different days.
 let lastDay = null;
 function daySep(m) {
   const d = new Date(m.time).toDateString();
@@ -1107,7 +1814,7 @@ function renderFeed(scrollToEnd) {
   feed.querySelectorAll('.msg, .notice, details.updates, .empty, .day').forEach((n) => n.remove());
   lastDay = null;
   const list = messages.filter(matches);
-  if (!list.length) feed.insertAdjacentHTML('beforeend', '<div class="empty" style="padding:30px;text-align:center">Your AIs\' conversation will appear here live.</div>');
+  if (!list.length) feed.insertAdjacentHTML('beforeend', '<div class="empty" style="padding:30px">Results, decisions, and messages for you appear here.</div>');
   lastAuthor = null;
   for (const m of list) {
     const node = messageNode(m);
@@ -1121,12 +1828,15 @@ function renderFeed(scrollToEnd) {
 }
 
 let lastAuthor = null;
+let unseenBelow = 0;
 function appendMessages(list) {
   const feed = $('feed');
   const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
+  const visible = list.filter(matches);
+  if (!visible.length) return;
   feed.querySelector('.empty')?.remove();
   let added = 0;
-  for (const m of list.filter(matches)) {
+  for (const m of visible) {
     const node = messageNode(m);
     if (!node) continue;
     const sep = daySep(m);
@@ -1134,16 +1844,14 @@ function appendMessages(list) {
     feed.appendChild(node);
     added++;
   }
-  if (nearBottom || list.some((m) => m.fromId === 'human')) feed.scrollTop = feed.scrollHeight;
+  if (nearBottom || visible.some((m) => m.fromId === 'human')) feed.scrollTop = feed.scrollHeight;
   else if (added) {
     unseenBelow += added;
     $('jump').textContent = `${unseenBelow} new message${unseenBelow > 1 ? 's' : ''} ↓`;
     $('jump').classList.add('on');
   }
 }
-let unseenBelow = 0;
 
-// "Seen" = delivered to that AI. Hover shows who; nothing for messages nobody needed to see yet.
 function seenHtml(m) {
   const names = m.seenBy || [];
   if (!names.length) return m.fromId === 'human' ? '<div class="seen" tabindex="0">✓ Sent<div class="pop"><span class="muted">Not seen by any AI yet</span></div></div>' : '';
@@ -1151,25 +1859,38 @@ function seenHtml(m) {
   const more = names.length > 4 ? ` +${names.length - 4}` : '';
   return `<div class="seen" tabindex="0"><span class="stack">${shown}</span>✓✓ Seen${names.length > 1 ? ` by ${names.length}` : ''}${more}<div class="pop"><span class="muted">Seen by</span>${names.map((n) => `<div class="row">${avatar(n, '', 'xs')}<span style="color:${colorOf(n)};font-weight:600">${esc(n)}</span></div>`).join('')}</div></div>`;
 }
-const REACTS = ['👍', '✅', '👀', '❤️', '🎉', '😂', '❌'];
-const myName = () => state?.settings?.humanName || 'Human';
+const REACTS = ['👍', '🔥', '🎉', '✅', '👀', '❤️', '❌'];
 function reactsHtml(m) {
   const r = m.reactions || {};
   const keys = Object.keys(r);
   if (!keys.length) return '';
-  return `<div class="reacts">${keys.map((e) => `<button type="button" data-react="${esc(e)}" data-seq="${m.seq}" class="${r[e].includes(myName()) ? 'mine' : ''}" title="${esc(r[e].join(', '))}">${esc(e)} ${r[e].length}</button>`).join('')}</div>`;
+  return `<div class="reacts">${keys.map((e) => {
+    const who = r[e] || [];
+    const whoShort = who.length <= 3 ? who.join(', ') : `${who.slice(0, 2).join(', ')} +${who.length - 2}`;
+    return `<button type="button" data-react="${esc(e)}" data-seq="${m.seq}" class="${who.includes(myName()) || who.includes('Human') ? 'mine' : ''}" title="${esc(who.join(', '))}"><span>${esc(e)}</span><b>${who.length}</b><span class="rx-who">${esc(whoShort)}</span></button>`;
+  }).join('')}</div>`;
 }
-// Seen and reaction changes for messages already on screen.
+
 function updateMeta(meta) {
   for (const [seq, u] of Object.entries(meta || {})) {
     const m = messages.find((x) => x.seq === Number(seq));
     if (!m) continue;
+    const prevRx = m.reactions || {};
+    const nextRx = u.reactions || {};
+    // Float newly added reactions from the reactor's seat
+    for (const [emoji, list] of Object.entries(nextRx)) {
+      const oldList = prevRx[emoji] || [];
+      for (const who of list) {
+        if (!oldList.includes(who)) floatReaction(who, emoji);
+      }
+    }
     m.seenBy = u.seenBy || undefined;
     m.reactions = u.reactions || undefined;
     if (u.deleted && !m.deleted) {
       m.deleted = true;
       const old = document.querySelector(`#feed .msg[data-seq="${seq}"]`);
       if (old) old.replaceWith(messageNode(m));
+      if (m.team) renderTalkSheet();
       continue;
     }
     const col = document.querySelector(`#feed .msg[data-seq="${seq}"] .col`);
@@ -1185,8 +1906,7 @@ function messageNode(m) {
   const wrap = document.createElement('div');
   if (m.kind === 'system') {
     lastAuthor = null;
-    if (m.quiet && filter !== 'updates') {
-      // Routine updates fold into one line so they don't drown the conversation.
+    if (m.quiet && filter !== 'all') {
       let group = feed.lastElementChild;
       if (!group || !group.matches('details.updates')) {
         group = document.createElement('details');
@@ -1213,10 +1933,9 @@ function messageNode(m) {
     wrap.className = 'msg deleted';
     wrap.dataset.seq = m.seq;
     lastAuthor = null;
-    wrap.innerHTML = `${avatar(m.fromId === 'human' ? 'You' : m.from)}<div class="col"><div class="head"><span class="who">${esc(m.fromId === 'human' ? 'You' : m.from)}</span></div><div class="body">message deleted</div></div>`;
+    wrap.innerHTML = `${avatar(from)}<div class="col"><div class="head"><span class="who">${esc(from)}</span></div><div class="body">message deleted</div></div>`;
     return wrap;
   }
-  // The review hint is for the AIs; the dashboard has buttons for that.
   m = { ...m, text: m.text.replace(/\n\(Review it: update_task review[^)]*\)$/, '') };
   const lines = m.text.split('\n').length;
   const long = m.text.length > 700 || lines > 12;
@@ -1238,14 +1957,12 @@ const linkify = (html) => html
     return `${pre}<span class="mention" style="--mc:${c}">@${m ? esc(m.name) : name}</span>`;
   });
 
-// ---------------- everything else ----------------
-
+// ---------------- Crew Cards, Memory & Full Render ----------------
 function meter(label, pct, note) {
   if (typeof pct !== 'number') return '';
   const cls = pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : '';
   return `<div class="meter ${cls}" title="${esc(note || '')}"><span>${label}</span><span class="bar"><i style="width:${Math.max(2, Math.min(100, pct))}%"></i></span><span class="val">${Math.round(pct)}%</span></div>`;
 }
-
 const rankTip = (r) => `${r.title}${r.manual ? ' (set by hand)' : ''} · ${r.done} task${r.done === 1 ? '' : 's'} done · ${r.quality}% quality${r.passed || r.failed ? ` · checks ${r.passed}✓ ${r.failed}✗` : ''}${r.rework ? ` · ${r.rework} sent back` : ''}${r.rating ? ` · ${r.rating}★` : ''}`;
 function memberCard(m) {
   const u = m.usage;
@@ -1263,9 +1980,8 @@ function memberCard(m) {
   const doing = m.activity || (m.status === 'working' ? m.lastAction : m.status === 'listening' ? 'waiting for messages' : '');
   return `<div class="member ${m.status} ${m.paused ? 'is-paused' : ''} ${openMembers.has(m.name) ? 'open' : ''}" data-member="${esc(m.name)}">
     <div class="top">${avatar(m.name, m.status)}
-      <div style="min-width:0;flex:1"><div class="name" style="color:${colorOf(m.name)}">${esc(m.name)}${m.role === 'lead' ? '<span class="badge">lead</span>' : ''}${m.agent ? '<span class="api-badge" title="Always on: Crewroom calls its API when something concerns it">always on</span>' : ''}${m.rank && (m.rank.manual || (m.rank.title !== 'New' && m.role !== 'lead')) ? `<span class="rank ${m.rank.title}" title="${esc(rankTip(m.rank))}">${m.rank.title}</span>` : ''}${m.paused ? `<span class="badge paused" title="${esc(`by ${m.paused.by}${m.paused.reason ? `: ${m.paused.reason}` : ''}`)}">${m.paused.stopped ? 'stopped' : 'paused'}</span>` : ''}</div>
-      <div class="state ${m.status}">${STATE_LABEL[m.status] || m.status}${m.status === 'working' ? ' <span class="typing"><i></i><i></i><i></i></span>' : ''}${['idle', 'offline', 'away'].includes(m.status) ? ` · <span data-ago="${m.lastSeen || ''}"></span>` : ''} · ${esc(m.app)}</div></div>
-      ${m.unread && m.status !== 'listening' && m.status !== 'working' ? `<span class="unread" title="Messages are waiting for ${esc(m.name)}. If its app can't wake itself, nudge it there.">${m.unread}</span>` : ''}
+      <div style="min-width:0;flex:1"><div class="name" style="color:${colorOf(m.name)}">${esc(m.name)}${m.role === 'lead' ? '<span class="badge">lead</span>' : ''}${m.agent ? '<span class="api-badge">always on</span>' : ''}${m.rank && (m.rank.manual || (m.rank.title !== 'New' && m.role !== 'lead')) ? `<span class="rank" title="${esc(rankTip(m.rank))}">${m.rank.title}</span>` : ''}${m.paused ? `<span class="badge paused">${m.paused.stopped ? 'stopped' : 'paused'}</span>` : ''}</div>
+      <div class="state">${STATE_LABEL[m.status] || m.status}${['idle', 'offline', 'away'].includes(m.status) ? ` · <span data-ago="${m.lastSeen || ''}"></span>` : ''} · ${esc(m.app)}</div></div>
       <button class="ghost small" data-toggle="${esc(m.name)}" title="Details">${openMembers.has(m.name) ? '▴' : '▾'}</button>
     </div>
     <div class="model">${m.model ? `<b>${esc(m.model)}</b><span class="src ${m.source === 'logs' ? 'logs' : ''}">${m.source === 'logs' ? 'logs' : 'self'}</span>` : '<span class="faint">Model unknown</span>'}</div>
@@ -1275,33 +1991,40 @@ function memberCard(m) {
     <div class="more">
       <div class="meta-grid">
         <div class="meta-box"><small>Room traffic</small><b>≈ ${ktok(m.traffic.tokensIn + m.traffic.tokensOut)} tok</b></div>
-        <div class="meta-box" title="Empty checks waste tokens by making the app reread history."><small>Room checks</small><b>${m.stats?.checks || 0}× (${m.stats?.empty || 0} empty)</b></div>
+        <div class="meta-box"><small>Room checks</small><b>${m.stats?.checks || 0}× (${m.stats?.empty || 0} empty)</b></div>
       </div>
       <div>${u ? `${esc(u.source)}${u.tokensIn ? ` · ${ktok(u.tokensIn)} in / ${ktok(u.tokensOut)} out` : ''}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}${u.note ? ` · ${esc(u.note)}` : ''}` : 'App does not expose local usage logs.'}</div>
-      ${m.agent ? `<div style="margin-top:4px">API: ${esc(m.agent.provider)} · ${esc(m.agent.model)} · ${m.agent.calls} call${m.agent.calls === 1 ? '' : 's'} · ${ktok(m.agent.tokensIn)} in / ${ktok(m.agent.tokensOut)} out</div>` : ''}
+      ${m.agent ? `<div style="margin-top:4px">API: ${esc(m.agent.provider)} · ${esc(m.agent.model)} · ${m.agent.calls} call${m.agent.calls === 1 ? '' : 's'}</div>` : ''}
       <div style="margin-top:4px">${m.traffic.tokensSaved ? `Saved ≈ ${ktok(m.traffic.tokensSaved)} tok · ` : ''}${m.hasCheckpoint ? 'checkpoint saved' : 'no checkpoint'} · ${esc(m.via || '')} · seen <span data-ago="${m.lastSeen || ''}"></span></div>
       ${m.capabilities?.length ? `<div class="caps">${m.capabilities.map((c) => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : ''}
       ${m.rank ? `<div style="margin-top:5px">${esc(rankTip(m.rank))}</div>` : ''}
       <div class="row"><span>Rank</span><select class="small" data-rank="${esc(m.name)}">${['auto', 'senior', 'mid', 'junior', 'trainee'].map((r) => `<option value="${r}" ${(m.rank?.manual ? m.rank.title.toLowerCase() : 'auto') === r ? 'selected' : ''}>${r === 'auto' ? `earned (${m.rank?.manual ? 'auto' : m.rank?.title || '—'})` : r}</option>`).join('')}</select></div>
-      <div class="row"><span>Receives</span><span class="seg"><button class="${m.listen === 'focus' ? 'on' : ''}" data-focus="focus" data-name="${esc(m.name)}" title="Only what concerns it (saves tokens)">focus</button><button class="${m.listen === 'all' ? 'on' : ''}" data-focus="all" data-name="${esc(m.name)}" title="Every message">all</button></span></div>
-      <div class="row"><button class="small" data-mention="${esc(m.name)}">@ Mention</button><button class="small" data-dm="${esc(m.name)}">DM</button><button class="small" data-fresh="${esc(m.name)}" title="Move to a fresh chat without losing context">↻ Fresh chat</button>${m.role !== 'lead' ? `<button class="small" data-lead="${esc(m.name)}">Make lead</button>` : ''}</div>
-      <div class="row">${m.paused ? `<button class="small primary" data-control="resume" data-name="${esc(m.name)}">Resume</button>` : `<button class="small" data-control="pause" data-name="${esc(m.name)}">Pause</button><button class="small danger" data-control="stop" data-name="${esc(m.name)}" title="Pause it, free its files and reopen its tasks">Stop</button>`}<button class="small" data-merge="${esc(m.name)}" title="Fold this duplicate into another member">Merge…</button><button class="small danger" data-kick="${esc(m.name)}">Remove</button></div>
+      <div class="row"><span>Receives</span><span class="seg"><button class="${m.listen === 'focus' ? 'on' : ''}" data-focus="focus" data-name="${esc(m.name)}">focus</button><button class="${m.listen === 'all' ? 'on' : ''}" data-focus="all" data-name="${esc(m.name)}">all</button></span></div>
+      <div class="row"><button class="small" data-mention="${esc(m.name)}">@ Mention</button><button class="small" data-dm="${esc(m.name)}">DM</button><button class="small" data-fresh="${esc(m.name)}">↻ Fresh chat</button>${m.role !== 'lead' ? `<button class="small" data-lead="${esc(m.name)}">Make lead</button>` : ''}</div>
+      <div class="row">${m.paused ? `<button class="small primary" data-control="resume" data-name="${esc(m.name)}">Resume</button>` : `<button class="small" data-control="pause" data-name="${esc(m.name)}">Pause</button><button class="small danger" data-control="stop" data-name="${esc(m.name)}">Stop</button>`}<button class="small" data-merge="${esc(m.name)}">Merge…</button><button class="small danger" data-kick="${esc(m.name)}">Remove</button></div>
     </div>
   </div>`;
 }
-
+function sortedMembers() {
+  const order = { working: 0, listening: 1, idle: 2, away: 3, offline: 4 };
+  return [...(state?.members || [])].sort((a, b) => (b.role === 'lead') - (a.role === 'lead') || order[a.status] - order[b.status] || a.name.localeCompare(b.name));
+}
+function renderCrewTab() {
+  const members = sortedMembers();
+  setHtml($('members'), members.length ? members.map(memberCard).join('') : '<div class="empty">No AI yet. Click <b>Invite AI</b> to bring one in.</div>');
+}
 function renderMemory() {
   const q = $('memSearch').value.trim().toLowerCase();
   const list = (state.memory || []).filter((e) => !q || e.text.toLowerCase().includes(q) || (e.tags || []).some((t) => t.toLowerCase().includes(q)));
   $('memCount').textContent = state.memory?.length ? state.memory.length : '';
   const groups = [['decision', 'Decisions'], ['preference', 'Preferences'], ['lesson', 'Lessons'], ['todo', 'To do'], ['fact', 'Facts']];
-  const line = (e) => `<div class="line row"><span style="flex:1;min-width:0">${esc(e.text)} ${(e.tags || []).filter((t) => t !== 'imported').map((t) => `<span class="faint">#${esc(t)}</span>`).join(' ')} <span class="faint">· ${esc(e.by)}${e.private ? ' · private' : ''}</span></span><button class="small ghost" data-mem-edit="${e.id}" title="Edit">Edit</button><button class="small ghost" data-forget="${e.id}" title="Forget">✕</button></div>`;
+  const line = (e) => `<div class="line row"><span style="flex:1;min-width:0">${esc(e.text)} ${(e.tags || []).filter((t) => t !== 'imported').map((t) => `<span class="faint">#${esc(t)}</span>`).join(' ')} <span class="faint">· ${esc(e.by)}${e.private ? ' · private' : ''}</span></span><button class="small ghost" data-mem-edit="${e.id}" title="Edit">✎</button><button class="small ghost" data-forget="${e.id}" title="Forget">✕</button></div>`;
   const html = list.length
     ? groups.map(([k, label]) => {
       const items = list.filter((e) => (e.kind || 'fact') === k);
       return items.length ? `<details class="memgroup" data-group="${k}" ${q || k !== 'fact' || items.length < 12 ? 'open' : ''}><summary>${label} · ${items.length}</summary>${items.slice(0, 60).map(line).join('')}</details>` : '';
     }).join('')
-    : `<div class="empty">${q ? 'No match.' : 'Nothing remembered yet. AIs save facts with remember and find them with recall.'}</div>`;
+    : `<div class="empty">${q ? 'No match.' : 'Nothing remembered yet.'}</div>`;
   const prevOpen = new Map([...$('memory').querySelectorAll('details.memgroup')].map((d) => [d.dataset.group, d.open]));
   if (setHtml($('memory'), html) && prevOpen.size) {
     $('memory').querySelectorAll('details.memgroup').forEach((d) => { if (prevOpen.has(d.dataset.group)) d.open = prevOpen.get(d.dataset.group); });
@@ -1310,20 +2033,19 @@ function renderMemory() {
 
 function render() {
   const s = state;
+  if (!s) return;
   document.title = `${s.name} · Crewroom`;
   $('roomName').textContent = s.name;
   const lead = s.lead;
   setHtml($('leadPill'), `<span class="dot ${lead.status}"></span>Lead: ${esc(lead.name || 'none yet')}${lead.name && lead.status === 'away' ? ' · away' : ''}`);
   setHtml($('pauseBtn'), `${s.paused ? ICON_PLAY : ICON_PAUSE}<span class="btn-lbl">${s.paused ? 'Resume' : 'Pause'}</span>`);
   $('pauseBtn').title = s.paused ? 'Resume room' : 'Pause room';
-  $('pauseBtn').setAttribute('aria-label', s.paused ? 'Resume room' : 'Pause room');
   $('pausebar').style.display = s.paused ? 'block' : 'none';
   const t = s.links.tunnel;
   const tLabel = { off: 'off', starting: 'starting…', on: 'on', custom: 'on', error: 'error' }[t.state];
   setHtml($('publicBtn'), `<span class="dot ${t.state === 'custom' ? 'on' : t.state}"></span>${ICON_GLOBE}<span class="btn-lbl">Public: ${tLabel}</span>`);
-  $('publicBtn').title = t.error || `Public link: ${tLabel}. Lets cloud AIs (ChatGPT, Claude.ai web) reach this room`;
+  $('publicBtn').title = t.error || `Public link: ${tLabel}`;
 
-  // usage warnings
   const warns = [];
   for (const m of s.members) {
     for (const [k, label] of [['session', '5-hour'], ['weekly', 'weekly']]) {
@@ -1336,13 +2058,20 @@ function render() {
   $('warnbar').className = `warnbar${warns.some((w) => w.bad) ? ' bad' : ''}`;
   $('warnbar').textContent = warns.map((w) => w.text).join(' · ');
 
-  // team
-  const order = { working: 0, listening: 1, idle: 2, away: 3, offline: 4 };
-  const members = [...s.members].sort((a, b) => (b.role === 'lead') - (a.role === 'lead') || order[a.status] - order[b.status] || a.name.localeCompare(b.name));
+  const members = sortedMembers();
   const activeCount = members.filter((m) => m.status === 'working' || m.status === 'listening').length;
-  $('teamCount').textContent = members.length ? `${activeCount}/${members.length} live` : '';
-  if ($('mTeamBadge')) $('mTeamBadge').textContent = members.length ? `${activeCount}/${members.length}` : '';
-  setHtml($('members'), members.length ? members.map(memberCard).join('') : '<div class="empty">No AI yet. Click <b>Invite AI</b> to bring one in.</div>');
+  $('teamCount').textContent = members.length ? `· ${activeCount}/${members.length} live` : '';
+  $('cCrew').textContent = members.length ? String(members.length) : '';
+  if ($('mTableBadge')) $('mTableBadge').textContent = members.length ? `(${activeCount}/${members.length})` : '';
+
+  const activeTasks = s.tasks.filter((x) => !['done', 'cancelled'].includes(x.status));
+  const finishedTasks = s.tasks.filter((x) => ['done', 'cancelled'].includes(x.status));
+  renderTable(members, activeTasks, finishedTasks);
+  renderCrewTab();
+
+  // Composer quick @ chips for active seats
+  setHtml($('atChips'), members.filter((m) => m.status !== 'offline').slice(0, 5).map((m) => `<button class="at-chip" type="button" data-quick-at="${esc(m.name)}">@${esc(m.name)}</button>`).join(''));
+
   const st = s.stats;
   setHtml($('stats'), `<div><span class="muted">Messages</span><b>${st.messages}</b></div><div><span class="muted">Room tokens to AIs</span><b>≈ ${ktok(st.tokensSent)}</b></div><div><span class="muted">Saved by focus mode</span><b>≈ ${ktok(st.tokensSaved)}</b></div>`);
   if (s.update) {
@@ -1351,21 +2080,9 @@ function render() {
     $('updatePill').onclick = () => toast(`Crewroom ${s.update} is out (you have ${s.version}). Run: crewroom update`);
   }
   const chapter = s.chapter || 1;
-  $('msgCount').textContent = chapter > 1 ? `${st.inChapter} in ch.${chapter}` : `${st.messages} messages`;
+  $('msgCount').textContent = chapter > 1 ? `${st.inChapter} in ch.${chapter}` : `${st.messages} msgs`;
   setHtml($('chapterInfo'), chapter > 1 ? `· earlier: ${Array.from({ length: chapter - 1 }, (_, i) => `<a href="${base}/archive/${i + 1}?key=${encodeURIComponent(KEY)}" target="_blank" rel="noopener">${i + 1}</a>`).join(' ')}` : '');
   $('chapterBtn').classList.toggle('nudge', st.inChapter > 200);
-
-  // working strip
-  const working = members.filter((m) => m.status === 'working');
-  const listening = members.filter((m) => m.status === 'listening');
-  const doingOf = (m) => m.activity || m.lastAction || 'working';
-  const names = (list) => list.length <= 2 ? list.map((m) => m.name).join(' and ') : `${list.slice(0, -1).map((m) => m.name).join(', ')} and ${list.at(-1).name}`;
-  setHtml($('working'), [
-    ...(working.length <= 2
-      ? working.map((m) => `<span class="w" title="${esc(doingOf(m))}">${avatar(m.name, '', 'sm')}<b>${esc(m.name)}</b> <span class="typing"><i></i><i></i><i></i></span> <span class="faint">${esc(doingOf(m))}</span></span>`)
-      : [`<span class="w" title="${esc(working.map((m) => `${m.name}: ${doingOf(m)}`).join('\n'))}"><span class="stack">${working.map((m) => avatar(m.name, '', 'sm')).join('')}</span><span><b>${esc(names(working))}</b> working <span class="typing"><i></i><i></i><i></i></span></span></span>`]),
-    listening.length ? `<span class="w faint">${esc(names(listening))} listening</span>` : '',
-  ].join(''));
 
   for (const id of ['to', 'taskTo']) {
     const sel = $(id); const cur = sel.value;
@@ -1373,16 +2090,22 @@ function render() {
     if (setHtml(sel, opts)) sel.value = s.members.some((m) => m.name === cur) ? cur : '';
   }
 
-  // approvals
+  // Calm centered NEEDS YOU tray above composer
   const pendingCmds = s.commands.filter((c) => c.status === 'pending');
-  $('approvals').style.display = pendingCmds.length ? 'block' : 'none';
-  setHtml($('approvals'), pendingCmds.length ? `<h3 style="margin-top:0;color:var(--warn)">Waiting for your OK</h3>` + pendingCmds.map((c) => `<div class="card"><div><b>${esc(c.by)}</b> wants to run:</div><code>${esc(c.command)}</code><div class="faint" style="font-size:11.5px">in ${esc(s.projectRoot)}</div><div class="row" style="margin-top:8px"><button class="small primary" data-approve="${c.id}">Run it</button><button class="small danger" data-deny="${c.id}">Deny</button></div></div>`).join('') : '');
+  $('approvals').classList.toggle('on', pendingCmds.length > 0);
+  setHtml($('approvals'), pendingCmds.map((c) => `<div class="needs-pill">
+    <span class="needs-dot"></span>
+    <span style="font-weight:700;font-size:12.5px">Needs you:</span>
+    <span style="font-size:12.5px;color:var(--text-2)"><b>${esc(c.by)}</b> wants to run</span>
+    <code class="needs-cmd">${esc(c.command)}</code>
+    <span class="faint hide-sm" style="font-size:11.5px">in ${esc(s.projectRoot)}</span>
+    <span class="spacer"></span>
+    <button class="small primary" type="button" data-approve="${c.id}">Run it</button>
+    <button class="small danger" type="button" data-deny="${c.id}">Deny</button>
+  </div>`).join(''));
 
-  // tasks
-  const active = s.tasks.filter((t) => !['done', 'cancelled'].includes(t.status));
-  const finished = s.tasks.filter((t) => ['done', 'cancelled'].includes(t.status));
-  $('cTasks').textContent = active.length ? active.length : '';
-  if ($('mWorkBadge')) $('mWorkBadge').textContent = (active.length + pendingCmds.length) ? String(active.length + pendingCmds.length) : '';
+  $('cTasks').textContent = activeTasks.length ? String(activeTasks.length) : '';
+  $('workCnt').textContent = (activeTasks.length + s.claims.length) ? String(activeTasks.length + s.claims.length) : '';
   const checkLine = (t) => {
     const c = t.check_result;
     if (!c && !t.check) return '';
@@ -1394,8 +2117,8 @@ function render() {
     <div class="t" style="margin-top:4px">${esc(t.title)}</div><div class="muted" style="font-size:12px">${esc(t.from)} → ${esc(t.owner || t.assigned_to)}</div>
     ${t.done_when ? `<div class="dw">Done when: ${esc(t.done_when)}</div>` : ''}${checkLine(t)}${t.result ? `<div class="r">${esc(t.result)}</div>` : ''}
     ${t.changes?.length || t.status === 'done' ? `<div class="acts">${t.changes?.length ? `<button class="small" data-diff="${t.id}" title="${esc(t.changes.map((c) => c.file).join(', '))}">Changes · ${t.changes.length} file${t.changes.length > 1 ? 's' : ''}</button>` : ''}${t.status === 'done' && t.review?.verdict !== 'approve' ? `<button class="small" data-review="${t.id}" data-verdict="approve">✓ Approve</button><button class="small" data-review="${t.id}" data-verdict="changes">↩ Request changes</button>` : ''}</div>` : ''}</div>`;
-  const tasksHtml = (active.length ? active.map(taskCard).join('') : '<div class="empty">No active tasks.</div>')
-    + (finished.length ? `<details class="done-tasks"><summary>${finished.length} finished</summary>${finished.slice(0, 30).map(taskCard).join('')}</details>` : '');
+  const tasksHtml = (activeTasks.length ? activeTasks.map(taskCard).join('') : '<div class="empty">No active tasks.</div>')
+    + (finishedTasks.length ? `<details class="done-tasks"><summary>${finishedTasks.length} shipped / finished</summary>${finishedTasks.slice(0, 30).map(taskCard).join('')}</details>` : '');
   const openDone = $('tasks').querySelector('details.done-tasks')?.open;
   const openOuts = new Set([...$('tasks').querySelectorAll('details[data-chk-out][open]')].map((d) => d.dataset.chkOut));
   if (setHtml($('tasks'), tasksHtml)) {
@@ -1405,31 +2128,30 @@ function render() {
 
   const tb = s.toolbox || [];
   $('toolCount').textContent = tb.length || '';
-  setHtml($('toolbox'), tb.length ? tb.map((t) => `<div class="line row"><span style="flex:1;min-width:0"><b>${esc(t.name)}</b> <code style="font-size:11.5px">${esc(t.command)}</code>${t.description ? ` <span class="muted">${esc(t.description)}</span>` : ''} <span class="faint">· ${esc(t.by)}</span></span>${t.approved ? '<span class="faint" title="Runs without asking you">✓ approved</span>' : `<button class="small primary" data-tool-approve="${esc(t.name)}" title="Let AIs run it without asking each time">Approve</button>`}<button class="small ghost" data-tool-remove="${esc(t.name)}" title="Remove">✕</button></div>`).join('')
-    : '<div class="empty">No shared commands yet. AIs add useful commands (lint, test, build) here.</div>');
+  setHtml($('toolbox'), tb.length ? tb.map((x) => `<div class="line row"><span style="flex:1;min-width:0"><b>${esc(x.name)}</b> <code style="font-size:11.5px">${esc(x.command)}</code>${x.description ? ` <span class="muted">${esc(x.description)}</span>` : ''} <span class="faint">· ${esc(x.by)}</span></span>${x.approved ? '<span class="faint">✓ approved</span>' : `<button class="small primary" data-tool-approve="${esc(x.name)}">Approve</button>`}<button class="small ghost" data-tool-remove="${esc(x.name)}" title="Remove">✕</button></div>`).join('')
+    : '<div class="empty">No shared commands yet.</div>');
   if (document.querySelector('#tab-log.on') && Date.now() - lastLedger > 4000) loadLedger();
-  $('cFiles').textContent = s.claims.length ? s.claims.length : '';
+  $('cFiles').textContent = s.claims.length ? String(s.claims.length) : '';
   setHtml($('claims'), s.claims.length ? s.claims.map((c) => `<div class="line row"><b>${esc(c.path)}</b><span class="muted">· ${esc(c.by)}${c.note ? ` · ${esc(c.note)}` : ''}</span><span class="spacer"></span><button class="small" data-release="${esc(c.path)}">free</button></div>`).join('') : '<div class="empty">Nobody is editing a file.</div>');
-  setHtml($('assets'), s.assets.length ? s.assets.slice(0, 45).map((a) => `<a href="${a.url}" target="_blank" rel="noopener" ${a.mime.startsWith('image/') ? `data-view="${esc(a.url)}" data-name="${esc(a.name)}"` : ''} title="${esc(a.name)} · from ${esc(a.from)}">${a.mime.startsWith('image/') ? `<img src="${a.url}" alt="" loading="lazy">` : `<div class="file">${esc(a.name.split('.').pop())}</div>`}${esc(a.name)}</a>`).join('') : '<div class="empty" style="grid-column:1/-1">Nothing shared yet. Use Upload, or attach files to a message.</div>');
+  setHtml($('assets'), s.assets.length ? s.assets.slice(0, 45).map((a) => `<a href="${a.url}" target="_blank" rel="noopener" ${a.mime.startsWith('image/') ? `data-view="${esc(a.url)}" data-name="${esc(a.name)}"` : ''} title="${esc(a.name)} · from ${esc(a.from)}">${a.mime.startsWith('image/') ? `<img src="${a.url}" alt="" loading="lazy">` : `<div class="file">${esc(a.name.split('.').pop())}</div>`}${esc(a.name)}</a>`).join('') : '<div class="empty" style="grid-column:1/-1">Nothing shared yet.</div>');
 
-  $('summary').textContent = s.summary?.text || 'No summary yet. The lead writes one when the chat gets long so newcomers catch up cheaply.';
+  $('summary').textContent = s.summary?.text || 'No summary yet.';
   $('summaryMeta').textContent = s.summary ? `by ${s.summary.by} · ${s.summary.messagesSince} messages since` : '';
-  $('brief').textContent = s.brief || 'No brief yet: the goal, the stack, who does what.';
+  $('brief').textContent = s.brief || 'No brief yet.';
   renderMemory();
   setHtml($('notes'), s.notes.length ? s.notes.slice().reverse().slice(0, 60).map((n) => `<div class="line ${n.kind}">${n.kind === 'decision' ? '✓ ' : ''}${esc(n.text)} <span class="faint">· ${esc(n.from)}</span></div>`).join('') : '<div class="empty">No notes yet.</div>');
   const ran = s.commands.filter((c) => c.status !== 'pending');
   setHtml($('commands'), ran.length ? ran.map((c) => `<div class="line"><span class="st ${c.status}">${c.status === 'finished' ? `exit ${c.exit_code}` : c.status}</span> <code style="display:inline;padding:1px 5px">${esc(c.command)}</code> <span class="faint">· ${esc(c.by)}</span></div>`).join('') : `<div class="empty">None yet. Setting: ${{ ask: 'ask me first', auto: 'allowed', off: 'never' }[s.settings.commands]}.</div>`);
 
-  // invite dialog contents
   $('dlgCode').textContent = s.code;
   $('dlgInvite').value = s.links.invite;
   $('dlgPublic').style.display = s.links.public_mcp ? 'block' : 'none';
   $('dlgPublicMcp').value = s.links.public_mcp || '';
   refreshTimes();
+  redrawActiveArc();
 }
 
-// ---------------- actions ----------------
-
+// ---------------- Actions & Interactions ----------------
 $('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
   const typed = $('text').value.trim();
@@ -1460,7 +2182,7 @@ function warnNotListening(text, to) {
   }
   const away = [...names].map(memberByName).filter((m) => m && !['listening', 'working'].includes(m.status));
   if (!away.length) return;
-  toast(`${away.map((m) => m.name).join(', ')} ${away.length > 1 ? "aren't" : "isn't"} listening right now (last contact ${away.map((m) => ago(m.lastSeen)).join(', ')}). ${away.length > 1 ? 'They' : 'It'} will see this on the next check; to wake ${away.length > 1 ? 'them' : 'it'} now, nudge ${away.length > 1 ? 'them' : 'it'} in ${away.length > 1 ? 'their apps' : `${away[0].app}`} ("check the room").`);
+  toast(`${away.map((m) => m.name).join(', ')} ${away.length > 1 ? "aren't" : "isn't"} listening right now (last contact ${away.map((m) => ago(m.lastSeen)).join(', ')}).`);
 }
 let toastTimer = null;
 function toast(text, isErr = false) {
@@ -1471,7 +2193,7 @@ function toast(text, isErr = false) {
   t.onclick = () => t.remove();
   document.body.appendChild(t);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.remove(), 9000);
+  toastTimer = setTimeout(() => t.remove(), 8000);
 }
 $('chatSearch').addEventListener('input', () => renderFeed(false));
 $('jump').onclick = () => $('feed').scrollTo({ top: $('feed').scrollHeight, behavior: 'smooth' });
@@ -1498,8 +2220,9 @@ $('reportDlg').addEventListener('close', async () => {
   await act('ask', { to: lead?.name, kind: 'report', title: `Test report: ${$('repTitle').value.trim()}`, details, done_when: 'every failed item is fixed or explained' });
   toast(`Sent to ${lead?.name || 'the team'} as a task.`);
 });
-const autoGrow = () => { const t = $('text'); t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 200)}px`; };
+const autoGrow = () => { const t = $('text'); t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 180)}px`; };
 $('text').addEventListener('input', autoGrow);
+
 // @mentions autocomplete
 let mentionItems = [];
 let mentionIndex = 0;
@@ -1565,7 +2288,7 @@ async function loadLedger() {
   }, 250);
 }
 $('logSearch').addEventListener('input', loadLedger);
-$('toolAddBtn').onclick = () => editText('Add a shared tool', 'name: command, e.g. "lint: npm run lint". Tools you add are approved: AIs and checks can run them without asking you.', '', (v) => {
+$('toolAddBtn').onclick = () => editText('Add a shared tool', 'name: command, e.g. "lint: npm run lint".', '', (v) => {
   const m = v.match(/^\s*([\w.-]+)\s*:\s*(.+)$/s);
   if (!m) return toast('Write it as name: command', true);
   act('toolbox', { action: 'add', name: m[1], command: m[2].trim() });
@@ -1575,11 +2298,12 @@ document.addEventListener('change', (e) => {
   if (sel) act('set_rank', { name: sel.dataset.rank, rank: sel.value });
 });
 $('memAddBtn').onclick = () => editText('Remember', 'A short fact, decision or preference every AI can recall.', '', (v) => v.trim() && act('remember', { text: v.trim() }), 'Remember');
-$('memImportBtn').onclick = () => editText('Import memories', 'Paste a memory file, e.g. your lead AI\'s notes about the project. Each bullet or line becomes one memory; # headings become tags; duplicates are merged.', '', async (v) => {
+$('memImportBtn').onclick = () => editText('Import memories', 'Paste a memory file: each bullet or line becomes one memory.', '', async (v) => {
   if (!v.trim()) return;
   const r = await act('import_memory', { text: v });
-  toast(`Added ${r.added} memories${r.merged ? `, ${r.merged} were already known` : ''}${r.skipped ? `, ${r.skipped} lines skipped` : ''}.`);
+  toast(`Added ${r.added} memories${r.merged ? `, ${r.merged} were already known` : ''}.`);
 }, 'Import');
+
 $('feed').addEventListener('click', (e) => {
   const jump = e.target.closest('[data-jump-seq]');
   if (jump) {
@@ -1587,9 +2311,7 @@ $('feed').addEventListener('click', (e) => {
     const target = document.querySelector(`#feed .msg[data-seq="${CSS.escape(seq)}"]`);
     if (!target) { toast(`Message #${seq} is not in the current view.`); return; }
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    target.classList.remove('flash');
-    void target.offsetWidth;
-    target.classList.add('flash');
+    target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
     setTimeout(() => target.classList.remove('flash'), 1600);
     return;
   }
@@ -1604,6 +2326,7 @@ $('feed').addEventListener('click', (e) => {
   const w = e.target.closest('.who');
   if (w && w.textContent !== 'You') insertMention(w.textContent);
 });
+
 $('pauseBtn').onclick = () => act('pause', { paused: !state.paused });
 async function loadInviteText() {
   const params = new URLSearchParams({ key: KEY, role: $('invRole').value });
@@ -1624,7 +2347,7 @@ $('publicBtn').onclick = async () => {
   const on = !['on', 'custom', 'starting'].includes(state.links.tunnel.state);
   if (on && !await askModal({
     title: 'Turn on public link?',
-    message: 'Cloud AIs (ChatGPT, Claude.ai web) will be able to reach your rooms.\n\nAnyone who has the full link can join, so share it only with your AI apps. The first time, this downloads cloudflared (~20 MB).',
+    message: 'Cloud AIs (ChatGPT, Claude.ai web) will be able to reach your rooms.\n\nAnyone who has the full link can join, so share it only with your AI apps.',
     okLabel: 'Turn on',
   })) return;
   await post(`${base}/tunnel`, { on });
@@ -1635,10 +2358,10 @@ function editText(title, hint, value, save, okLabel = 'Save') {
   dlg.onclose = () => { if (dlg.returnValue === 'ok') save($('textDlgBody').value); };
   dlg.showModal();
 }
-$('briefBtn').onclick = () => editText('Project brief', 'Every AI sees this when it joins: the goal, the stack, who does what.', state.brief, (v) => act('set_brief', { brief: v }));
-$('summaryBtn').onclick = () => editText('Room summary', 'What has happened so far: decisions, progress, what is left. Newcomers read this instead of the whole chat.', state.summary?.text, (v) => v.trim() && act('set_summary', { text: v }));
+$('briefBtn').onclick = () => editText('Project brief', 'Every AI sees this when it joins.', state.brief, (v) => act('set_brief', { brief: v }));
+$('summaryBtn').onclick = () => editText('Room summary', 'What has happened so far: decisions, progress, what is left.', state.summary?.text, (v) => v.trim() && act('set_summary', { text: v }));
 $('chapterBtn').onclick = () => editText('Start a new chapter',
-  'The chat so far is archived (you can still read it) and everyone continues from this summary, so check it covers the goal, decisions, who does what and what is left. Each AI is asked to save a checkpoint and continue in a fresh conversation if its app allows: that is what cuts token use.',
+  'The chat so far is archived and everyone continues from this summary.',
   state.summary?.text, (v) => v.trim() && act('new_chapter', { summary: v }), 'Start new chapter');
 let freshFor = null;
 async function openFresh(name) {
@@ -1651,8 +2374,8 @@ async function openFresh(name) {
   $('freshDlg').showModal();
 }
 $('freshAsk').onclick = async () => {
-  await act('send', { to: freshFor, text: `@${freshFor} please save a checkpoint now (update_me with checkpoint: what you are doing, what is next, anything you would need to remember). I am moving you to a fresh chat to save tokens.` });
-  $('freshAsk').textContent = 'Asked ✓ (wait for it to answer)';
+  await act('send', { to: freshFor, text: `@${freshFor} please save a checkpoint now (update_me with checkpoint: what you are doing, what is next). I am moving you to a fresh chat to save tokens.` });
+  $('freshAsk').textContent = 'Asked ✓';
 };
 $('freshCopy').onclick = async () => {
   $('freshPrompt').select();
@@ -1683,16 +2406,14 @@ $('stopRoomBtn').onclick = async () => {
   eventSource?.close();
   location.href = '/';
 };
-$('newTaskBtn').onclick = () => { $('taskForm').reset(); $('taskDlg').showModal(); };
+const openNewTask = () => { $('taskForm').reset(); $('taskDlg').showModal(); };
+$('newTaskBtn').onclick = openNewTask;
+$('tableNewTaskBtn').onclick = openNewTask;
 $('taskDlg').addEventListener('close', () => {
   if ($('taskDlg').returnValue !== 'ok' || !$('taskTitle').value.trim()) return;
   act('ask', { title: $('taskTitle').value.trim(), to: $('taskTo').value || undefined, kind: $('taskKind').value, details: $('taskDetails').value, done_when: $('taskDone').value.trim() || undefined, check: $('taskCheck').value.trim() || undefined });
 });
-document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
-  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x.id === `tab-${b.dataset.tab}`));
-  if (b.dataset.tab === 'log') loadLedger();
-});
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => selectSheetTab(b.dataset.tab));
 document.querySelectorAll('.chip').forEach((c) => c.onclick = () => {
   filter = c.dataset.filter;
   document.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === c));
@@ -1705,13 +2426,36 @@ $('older').onclick = async () => {
   const h = feed.scrollHeight;
   messages.unshift(...res.messages);
   renderFeed(false);
+  renderTalkSheet();
   feed.scrollTop = feed.scrollHeight - h;
 };
+
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('.react-pick, .react-add')) document.querySelector('.react-pick')?.remove();
+
+  // Open member controls from seat ⋯ button
+  const openMem = e.target.closest('[data-open-member]');
+  if (openMem) { e.stopPropagation(); openSheet('crew', { member: openMem.dataset.openMember }); return; }
+
+  // Open task card details in Tasks sheet
+  const openTask = e.target.closest('[data-open-task]');
+  if (openTask) { e.stopPropagation(); openSheet('tasks'); return; }
+
+  // Click a seat -> prefill @Name in composer
+  const seat = e.target.closest('[data-seat]');
+  if (seat && !e.target.closest('button')) {
+    const name = seat.dataset.seat;
+    if (name && name !== 'You' && !seat.classList.contains('offline')) {
+      setMobileTab('briefing');
+      insertMention(name);
+    }
+    return;
+  }
+
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.quickAt) { insertMention(b.dataset.quickAt); return; }
   if (b.dataset.copy) { const i = $(b.dataset.copy); i.select(); navigator.clipboard?.writeText(i.value); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); }
-  if (b.dataset.toggle) { const n = b.dataset.toggle; openMembers.has(n) ? openMembers.delete(n) : openMembers.add(n); render(); }
+  if (b.dataset.toggle) { const n = b.dataset.toggle; openMembers.has(n) ? openMembers.delete(n) : openMembers.add(n); renderCrewTab(); }
   if (b.dataset.focus) act('set_focus', { mode: b.dataset.focus, name: b.dataset.name });
   if (b.dataset.lead) act('set_lead', { name: b.dataset.lead });
   if (b.dataset.kick) {
@@ -1722,39 +2466,34 @@ document.addEventListener('click', async (e) => {
     const verb = b.dataset.control;
     const reason = verb === 'resume' ? '' : await askModal({
       title: `${verb === 'stop' ? 'Stop' : 'Pause'} ${b.dataset.name}`,
-      message: 'Reason (shown to the member, optional):',
-      input: true,
-      placeholder: 'Optional reason…',
-      okLabel: verb === 'stop' ? 'Stop' : 'Pause',
-      danger: verb === 'stop',
+      message: 'Reason (optional):', input: true, placeholder: 'Optional reason…',
+      okLabel: verb === 'stop' ? 'Stop' : 'Pause', danger: verb === 'stop',
     });
     if (reason !== null) act('control_member', { name: b.dataset.name, action: verb, reason: reason || undefined });
     return;
   }
   if (b.dataset.forget) {
-    if (await askModal({ title: 'Forget this memory?', message: 'This removes the entry from shared room memory.', okLabel: 'Forget', danger: true })) act('forget', { id: b.dataset.forget });
+    if (await askModal({ title: 'Forget this memory?', message: 'Removes this entry from shared memory.', okLabel: 'Forget', danger: true })) act('forget', { id: b.dataset.forget });
     return;
   }
   if (b.dataset.memEdit) {
     const e2 = state.memory.find((x) => x.id === b.dataset.memEdit);
     editText('Edit memory', `${e2.id} · by ${e2.by}`, e2.text, (v) => v.trim() && act('edit_memory', { id: e2.id, text: v.trim() }));
   }
-  if (b.dataset.mention) { document.body.dataset.pane = 'chat'; document.querySelectorAll('[data-pane-btn]').forEach((x) => x.classList.toggle('on', x.dataset.paneBtn === 'chat')); insertMention(b.dataset.mention); }
-  if (b.dataset.dm) { document.body.dataset.pane = 'chat'; document.querySelectorAll('[data-pane-btn]').forEach((x) => x.classList.toggle('on', x.dataset.paneBtn === 'chat')); $('to').value = b.dataset.dm; $('text').focus(); }
+  if (b.dataset.mention) { setMobileTab('briefing'); insertMention(b.dataset.mention); }
+  if (b.dataset.dm) { setMobileTab('briefing'); $('to').value = b.dataset.dm; $('text').focus(); }
   if (b.dataset.fresh) openFresh(b.dataset.fresh);
   if (b.dataset.diff) openDiff(b.dataset.diff);
   if (b.dataset.unpend !== undefined) { pending.splice(Number(b.dataset.unpend), 1); renderTray(); return; }
   if (b.dataset.del) {
-    if (await askModal({ title: 'Delete this message?', message: 'Deletes for everyone. AIs that already read it keep their copy.', okLabel: 'Delete', danger: true })) act('delete_message', { seq: Number(b.dataset.del) });
+    if (await askModal({ title: 'Delete this message?', message: 'Deletes for everyone.', okLabel: 'Delete', danger: true })) act('delete_message', { seq: Number(b.dataset.del) });
     return;
   }
   if (b.dataset.merge) {
     const into = await askModal({
       title: `Merge ${b.dataset.merge}`,
-      message: `Into which member? Its tasks, claims and messages move there and ${b.dataset.merge} is removed.`,
-      input: true,
-      placeholder: 'Target member name',
-      okLabel: 'Merge',
+      message: `Into which member? Its tasks, claims and messages move there.`,
+      input: true, placeholder: 'Target member name', okLabel: 'Merge',
     });
     if (into && into.trim()) act('merge_member', { from: b.dataset.merge, into: into.trim() });
     return;
@@ -1762,28 +2501,21 @@ document.addEventListener('click', async (e) => {
   if (b.dataset.review) {
     const verdict = b.dataset.verdict;
     if (verdict === 'approve') {
-      const stars = await askModal({
-        title: `Approve ${b.dataset.review}`,
-        message: 'Rating 1–5 (optional):',
-        input: true,
-        value: '5',
-        placeholder: '1–5',
-        okLabel: 'Approve',
-      });
+      const stars = await askModal({ title: `Approve ${b.dataset.review}`, message: 'Rating 1–5 (optional):', input: true, value: '5', placeholder: '1–5', okLabel: 'Approve' });
       if (stars !== null) act('review_task', { task_id: b.dataset.review, verdict, rating: Number(stars) || undefined });
     } else {
-      editText(`Request changes on ${b.dataset.review}`, 'What needs fixing? The task goes back to whoever did it, with your note.', '', (v) => v.trim() && act('review_task', { task_id: b.dataset.review, verdict, note: v.trim() }), 'Send back');
+      editText(`Request changes on ${b.dataset.review}`, 'What needs fixing?', '', (v) => v.trim() && act('review_task', { task_id: b.dataset.review, verdict, note: v.trim() }), 'Send back');
     }
     return;
   }
   if (b.dataset.toolApprove) act('approve_tool', { name: b.dataset.toolApprove });
   if (b.dataset.toolRemove) {
-    if (await askModal({ title: `Remove tool "${b.dataset.toolRemove}"?`, message: 'It will no longer be available in the shared toolbox.', okLabel: 'Remove', danger: true })) act('toolbox', { action: 'remove', name: b.dataset.toolRemove });
+    if (await askModal({ title: `Remove tool "${b.dataset.toolRemove}"?`, message: 'Removes from shared toolbox.', okLabel: 'Remove', danger: true })) act('toolbox', { action: 'remove', name: b.dataset.toolRemove });
     return;
   }
   if (b.dataset.reactPick) {
     document.querySelector('.react-pick')?.remove();
-    b.closest('.msg').insertAdjacentHTML('beforeend', `<div class="react-pick">${REACTS.map((e) => `<button type="button" data-react="${e}" data-seq="${b.dataset.reactPick}">${e}</button>`).join('')}</div>`);
+    b.closest('.msg').insertAdjacentHTML('beforeend', `<div class="react-pick">${REACTS.map((em) => `<button type="button" data-react="${em}" data-seq="${b.dataset.reactPick}">${em}</button>`).join('')}</div>`);
     return;
   }
   if (b.dataset.react) {
@@ -1796,7 +2528,7 @@ document.addEventListener('click', async (e) => {
   if (b.dataset.deny) act('approve_command', { command_id: b.dataset.deny, approve: false });
 });
 
-// Files wait in the message box (pasted, dropped or attached) and go out with the message.
+// Attachments, paste, drop & lightbox
 let pending = [];
 function renderTray() {
   $('tray').classList.toggle('on', pending.length > 0);
@@ -1863,13 +2595,13 @@ $('agentDlg').addEventListener('close', async () => {
   const res = await fetch(`${base}/agents`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-key': KEY }, body: JSON.stringify({ provider: $('agProvider').value, name: $('agName').value.trim(), model: $('agModel').value.trim(), baseUrl: $('agUrl').value.trim(), apiKey: $('agKey').value.trim(), capabilities: $('agCaps').value.trim() }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { toast(data.error || 'Could not add it', true); return; }
-  toast(`${data.name} is in the room and always on. Mention it or give it a task.`);
+  toast(`${data.name} is in the room and always on.`);
 });
 let dragDepth = 0;
-addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { dragDepth++; $('drop').classList.add('on'); } });
-addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('drop').classList.remove('on'); });
-addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on'); if (e.dataTransfer.files.length) addPending(e.dataTransfer.files); });
+addEventListener('dragenter', (e) => { if (!draggedTaskId && e.dataTransfer?.types?.includes('Files')) { dragDepth++; $('drop').classList.add('on'); } });
+addEventListener('dragleave', () => { if (dragDepth) { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('drop').classList.remove('on'); } });
+addEventListener('dragover', (e) => { if (!draggedTaskId && e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+addEventListener('drop', (e) => { if (!draggedTaskId && e.dataTransfer?.files?.length) { e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on'); addPending(e.dataTransfer.files); } });
 
 let stickToBottom = true;
 $('feed').addEventListener('scroll', () => { const f = $('feed'); stickToBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 90; });

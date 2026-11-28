@@ -92,6 +92,23 @@ test('MCP read_messages returns compact lines, not JSON', async (t) => {
   assert.match((await call('read_messages', { seq })).content[0].text, /^#\d+ .*Reader: line one/);
 });
 
+test('dashboard can reassign tasks and member tokens cannot', async () => {
+  const post = (action, body, headers = {}) => fetch(`${hub.localBase}/r/${room.code}/api/${action}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+  const { your_token } = await (await post('join', { name: 'Reassign recipient' })).json();
+  const member = room.memberByToken(your_token);
+  const { task } = await room.call('ask', HUMAN, { title: 'Reassign from the dashboard' });
+  const body = { task_id: task.id, to: member.id };
+  assert.equal((await post('reassign_task', body, { authorization: `Bearer ${your_token}` })).status, 403);
+  assert.equal((await post('reassign_task', body, { 'x-admin-key': 'wrong' })).status, 403);
+  const response = await post('reassign_task', body, { 'x-admin-key': room.adminKey });
+  assert.equal(response.status, 200);
+  const assigned = (await response.json()).task;
+  assert.equal(assigned.owner, 'Reassign recipient');
+  assert.equal(assigned.status, 'assigned');
+});
+
 test('MCP team messages appear in dashboard history and full text is available by sequence', async (t) => {
   const sender = await mcpClient(`${hub.localBase}/mcp`);
   const receiver = await mcpClient(`${hub.localBase}/mcp`);

@@ -57,6 +57,75 @@ test('wait blocks until a message arrives, and mentions are flagged', async () =
   room.close();
 });
 
+test('reassigning a task releases its reservations and wakes both owners', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('Claude', 'A', 'B');
+  t.after(() => room.close());
+  const { task } = await room.call('ask', lead, {
+    to: 'A', title: 'Fix parser', details: 'Handle empty records', files: ['index.js'], done_when: 'Empty records parse',
+  });
+  const { task: other } = await room.call('ask', lead, { to: 'A', title: 'Update the guide', files: ['guide.md'] });
+  await room.call('take_task', a, { task_id: task.id });
+  await room.call('take_task', a, { task_id: other.id });
+  await room.call('claim_file', a, { path: 'scratch.txt' });
+  await room.call('claim_file', a, { path: 'index.js', note: 'Parsing changes' });
+  await room.call('wait', a, { timeout_seconds: 0 });
+  assert.ok(room.s.tasks[task.id].startedAt);
+
+  await assert.rejects(room.call('reassign_task', HUMAN, { task_id: task.id, to: 'unknown' }), /No member named/);
+  assert.equal(room.s.tasks[task.id].owner, a.id);
+  const moved = await room.call('reassign_task', HUMAN, { task_id: task.id, to: b.name });
+  assert.equal(moved.task.status, 'assigned');
+  assert.equal(moved.task.assigned_to, 'B');
+  assert.equal(moved.task.owner, 'B');
+  assert.equal(room.s.tasks[task.id].startedAt, undefined);
+  assert.equal(room.s.claims['index.js'], undefined);
+  assert.equal(room.s.claims['guide.md'].taskId, other.id);
+  assert.equal(room.s.claims['scratch.txt'].memberId, a.id);
+  await assert.rejects(room.call('finish_task', a, { task_id: task.id, result: 'stale result' }), /belongs to B/);
+
+  const oldWait = await room.call('wait', a, { timeout_seconds: 0 });
+  assert.ok(oldWait.new_messages.some((m) => m.task_id === task.id && /reassigned to B/i.test(m.text)));
+  assert.ok(!oldWait.your_tasks.some((m) => m.id === task.id));
+  const newWait = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(newWait.new_messages.some((m) => m.task_id === task.id && /Handle empty records/.test(m.text) && /Empty records parse/.test(m.text)));
+  assert.ok(newWait.your_tasks.some((m) => m.id === task.id && m.status === 'assigned'));
+  assert.match((await room.call('team_log', HUMAN, { about: task.id })).entries.join('\n'), /reassigned T1 from A to B/i);
+
+  await room.call('take_task', b, { task_id: task.id });
+  await room.call('finish_task', b, { task_id: task.id, result: 'Fixed' });
+  await assert.rejects(room.call('reassign_task', HUMAN, { task_id: task.id, to: 'A' }), /done/);
+});
+
+test('task results attribute claimed files and tracked edits to the right owner', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('Claude', 'A', 'B');
+  t.after(() => room.close());
+  const scoped = path.join(room.projectRoot, 'src');
+  fs.mkdirSync(scoped);
+  fs.writeFileSync(path.join(scoped, 'shared.js'), 'shared baseline\n');
+  fs.writeFileSync(path.join(scoped, 'terminal.js'), 'terminal baseline\n');
+  await room.call('claim_file', b, { path: 'src/terminal.js' });
+  const { task } = await room.call('ask', lead, { to: 'A', title: 'Update source', files: ['src'] });
+  await room.call('take_task', a, { task_id: task.id });
+  await room.call('write_file', a, { path: 'extra.js', content: 'tracked new file\n' });
+  await room.call('edit_file', a, { path: 'index.js', old_text: 'hello', new_text: 'tracked edit' });
+  await room.call('claim_file', b, { path: 'src/shared.js' });
+  await room.call('write_file', b, { path: 'src/shared.js', content: 'peer edit\n' });
+  await room.call('release_file', b, { path: 'src/shared.js' });
+  fs.writeFileSync(path.join(scoped, 'terminal.js'), 'peer terminal edit\n');
+  await room.call('release_file', b, { path: 'src/terminal.js' });
+  const modified = new Date(room.s.tasks[task.id].startedAt + 1000);
+  fs.utimesSync(path.join(scoped, 'shared.js'), modified, modified);
+  fs.writeFileSync(path.join(room.projectRoot, 'untracked.txt'), 'external edit\n');
+  fs.utimesSync(path.join(room.projectRoot, 'untracked.txt'), modified, modified);
+  await room.call('finish_task', a, { task_id: task.id, result: 'Updated source' });
+
+  const result = (await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.find((m) => m.kind === 'result' && m.task_id === task.id);
+  assert.match(result.text, /\nChanged: extra\.js \(\+1 −0\), index\.js \(\+1 −1\)\nAlso changed \(not by this task\): src\/shared\.js, src\/terminal\.js, untracked\.txt/);
+  const { changes, also_changed } = await room.call('task_diff', lead, { task_id: task.id });
+  assert.deepEqual(changes.map((c) => c.file), ['extra.js', 'index.js']);
+  assert.deepEqual(also_changed, ['src/shared.js', 'src/terminal.js', 'untracked.txt']);
+});
+
 test('team chat reaches its AI audience and is flagged in dashboard messages', async (t) => {
   const { room, members: [lead, a, b] } = await setup('LeadBot', 'A', 'B');
   t.after(() => room.close());
