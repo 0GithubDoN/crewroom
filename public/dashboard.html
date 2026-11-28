@@ -263,12 +263,17 @@
     .table-zone {
       flex: 0 0 48% !important; max-height: none !important; height: 100%;
       border-bottom: 0 !important; border-right: 1px solid var(--border);
-      flex-direction: column; justify-content: center; gap: 18px;
-      padding: 20px 26px; overflow-y: auto;
+      /* Top-aligned: centering left a big empty band above the table on tall, maximized windows. */
+      flex-direction: column; justify-content: flex-start; gap: 18px;
+      padding: 28px 26px 20px; overflow-y: auto;
     }
+    /* ".workspace" prefix: these must beat the base rules that come later in this file. */
+    .workspace .table-zone { justify-content: flex-start; }
     .table-stage { height: auto; max-width: 960px; }
-    .table-surface {
-      height: auto; aspect-ratio: 16 / 9; min-height: 186px; max-height: 278px;
+    .workspace .table-stage { height: auto; max-height: none; }
+    .workspace .table-surface {
+      /* Grows with the window height instead of staying small on tall screens. */
+      height: auto; aspect-ratio: 16 / 9; min-height: 186px; max-height: clamp(278px, 34vh, 420px);
     }
     .recent-talk { display: flex !important; }
     .briefing { flex: 1; min-width: 0; height: 100%; }
