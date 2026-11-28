@@ -4,8 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CLI_PATH, identityPath } from '../src/util.js';
-import { ensureHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
+import { ensureHub, pauseHub, clearPause, stopHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
 const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force']);
@@ -98,6 +99,14 @@ ADVANCED
 `;
 
 class CliExit extends Error {}
+
+class WaitConnectionError extends Error {
+  constructor(message, deadline = Infinity) {
+    super(message);
+    this.deadline = deadline;
+  }
+}
+const WAIT_RETRY_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
 // No process.exit(): on Windows it can trip a libuv assertion while fetch sockets are closing.
 // Set the exit code and unwind; Node exits on its own when nothing is left to do.
 function die(msg) {
@@ -145,17 +154,31 @@ function tokenFor(flags, conn) {
   die('Who are you? Add --as <YourName> (the name you joined with).');
 }
 
-async function api(conn, action, body, token) {
+async function api(conn, action, body, token, { retryWait = false, retryMissingUntil = 0, signal } = {}) {
   const headers = { 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
   let res;
+  let data;
   try {
-    res = await fetch(`${conn.base}/api/${action}`, { method: 'POST', headers, body: JSON.stringify(body || {}) });
+    res = await fetch(`${conn.base}/api/${action}`, { method: 'POST', headers, body: JSON.stringify(body || {}), signal });
+    data = await res.json().catch((err) => {
+      if (err instanceof SyntaxError) return {};
+      throw err;
+    });
   } catch (err) {
-    die(`Cannot reach the room (${err.cause?.code || err.message}).`);
+    const code = err.cause?.code || err.code;
+    const message = `Cannot reach the room (${code || err.message}).`;
+    if (retryWait && (signal?.aborted || WAIT_RETRY_CODES.has(code))) throw new WaitConnectionError(message);
+    die(message);
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) die(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const message = data.error || `HTTP ${res.status}`;
+    if (retryWait && [502, 503, 504].includes(res.status)) throw new WaitConnectionError(message);
+    if (res.status === 404 && performance.now() < retryMissingUntil) {
+      throw new WaitConnectionError(message, retryMissingUntil);
+    }
+    die(message);
+  }
   return data;
 }
 
@@ -189,7 +212,7 @@ Crewroom keeps running in the background. "crewroom stop" closes this room.`);
 
 async function cmdStart(flags) {
   const root = path.resolve(flags.project || process.cwd());
-  const hub = await ensureHub({ port: flags.port ? Number(flags.port) : undefined });
+  const hub = await ensureHub({ port: flags.port ? Number(flags.port) : undefined, resume: true });
   let links = await hubApi(hub, 'rooms', { projectRoot: root, name: flags.name, resetAccess: !!flags['new-code'] });
   if (flags.public) {
     console.log('Starting the public link (first time downloads cloudflared, ~20 MB)...');
@@ -205,7 +228,7 @@ async function cmdStart(flags) {
 async function cmdLinks(flags, { open = false } = {}) {
   const root = findProjectRoot();
   if (!root) die('No room in this folder. Run "crewroom start" first.');
-  const hub = await ensureHub();
+  const hub = await ensureHub({ resume: open });
   const links = open
     ? await hubApi(hub, 'rooms', { projectRoot: root })
     : await runningRoomLinks(hub, root);
@@ -237,10 +260,12 @@ The link changes each time the public link restarts. Turn it off with: crewroom 
 }
 
 async function cmdStop(flags) {
-  const hub = await runningHub();
+  const home = homeDir();
+  if (flags.all) pauseHub(home);
+  const hub = await runningHub(home);
   if (!hub) return console.log('Crewroom is not running.');
   if (flags.all) {
-    await hubApi(hub, 'shutdown', {});
+    await stopHub(hub, home);
     return console.log('Crewroom stopped.');
   }
   const root = findProjectRoot();
@@ -344,13 +369,19 @@ async function cmdUpdate(flags) {
   console.log(newer(latest, VERSION) ? `Update available: ${VERSION} → ${latest}` : `Reinstalling ${latest}...`);
   if (flags.check) return console.log('Run "crewroom update" to install it.');
   const kind = installKind();
+  if (kind === 'git') return install(kind);
   // Stop the background hub first, so its files can be replaced. Rooms are saved and reopen.
-  const hub = await runningHub().catch(() => null);
-  if (hub) await hubApi(hub, 'shutdown', {}).catch(() => {});
+  const home = homeDir();
+  const pause = pauseHub(home, 10 * 60_000);
+  const hub = await runningHub(home);
+  if (hub) await stopHub(hub, home);
   console.log(kind === 'portable' ? 'Downloading the Windows package...' : 'Installing with npm...');
   try {
     await install(kind);
+    await ensureHub({ home, resume: true });
   } catch (err) {
+    // Don't leave apps blocked for 10 minutes: bring back whatever build is installed, or lift the pause.
+    await ensureHub({ home, resume: true }).catch(() => clearPause(home, pause));
     die(`Update failed: ${err.message}`);
   }
   if (kind === 'npm') {
@@ -362,7 +393,7 @@ async function cmdUpdate(flags) {
       child.on('error', resolve);
     });
   }
-  console.log(`\nUpdated to ${latest}. Restart your AI apps; your rooms open again with "crewroom start" (or "crewroom open").`);
+  console.log(`\nUpdated to ${latest}. The hub is running. Restart your AI apps to load the updated connector.`);
 }
 
 async function cmdDoctor() {
@@ -456,8 +487,8 @@ async function main() {
   }
 
   const token = tokenFor(flags, conn);
-  const call = async (action, body) => {
-    const r = await api(conn, action, body, token);
+  const call = async (action, body, options) => {
+    const r = await api(conn, action, body, token, options);
     if (r?.warning) console.error(`crewroom warning: ${r.warning}`);
     return r;
   };
@@ -475,14 +506,38 @@ async function main() {
 
   switch (cmd) {
     case 'wait': {
-      let remaining = Number(flags.timeout ?? 90);
-      let r;
-      do {
-        const chunk = Math.min(remaining, 280);
-        r = await call('wait', { timeout_seconds: chunk, include_history: Number(flags.history || 0) });
-        remaining -= chunk;
-      } while (!r.new_messages.length && !r.your_tasks?.length && remaining > 0);
-      return flags.json ? out(r) : console.log(formatWait(r));
+      const seconds = Number(flags.timeout ?? 90);
+      if (!Number.isFinite(seconds) || seconds < 0) die('--timeout must be a nonnegative number of seconds.');
+      const deadline = performance.now() + seconds * 1000;
+      const history = Number(flags.history || 0);
+      let retries = 0;
+      let retryMissingUntil = 0;
+      for (;;) {
+        try {
+          // Local room codes follow the running hub even if its port changes. Never reopen a room.
+          if (retries && conn.hub) {
+            const hub = await runningHub();
+            if (!hub) throw new WaitConnectionError('The Crewroom hub is unavailable.');
+            if (hub.hubId !== conn.hub.hubId) retryMissingUntil = performance.now() + 30_000;
+            conn.hub = hub;
+            conn.base = `http://127.0.0.1:${hub.port}/r/${conn.code}`;
+          }
+          const chunkMs = Math.min(Math.max(0, deadline - performance.now()), 280_000);
+          const signal = AbortSignal.timeout(Math.ceil(chunkMs + 1_500));
+          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history }, { retryWait: true, retryMissingUntil, signal });
+          if (r.new_messages.length || r.your_tasks?.length || performance.now() >= deadline) {
+            return flags.json ? out(r) : console.log(formatWait(r));
+          }
+          retries = 0;
+        } catch (err) {
+          if (!(err instanceof WaitConnectionError)) throw err;
+          const remaining = Math.min(deadline, err.deadline) - performance.now();
+          const backoff = Math.min(1000 * 2 ** retries, 30_000);
+          if (remaining > 0) await delay(Math.min(backoff, remaining));
+          if (remaining <= backoff) die(`Could not reconnect. ${err.message}`);
+          retries++;
+        }
+      }
     }
     case 'say':
     case 'send': {

@@ -16,6 +16,7 @@ const MAX_MESSAGES_KEPT = 5000;
 const MAX_READ_CHARS = 200_000;
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 const STOPPED_ROOM_MESSAGE = 'The room is stopped. Ask the human to run "crewroom start" in the project folder.';
+export const HUB_STOPPING_MESSAGE = 'The Crewroom hub is stopping. Retry after it restarts.';
 const MAX_WAIT_SECONDS = 280; // stays under common 300s HTTP timeouts
 const FLOOD_LIMIT = 25; // messages per minute per member
 const IGNORED_DIRS = new Set(['.git', 'node_modules', PROJECT_DIR, '.next', 'dist', 'build', '__pycache__', '.venv', 'venv', '.cache', 'target']);
@@ -127,9 +128,10 @@ export class Room extends EventEmitter {
     if (!this._saveTimer) this._saveTimer = setTimeout(write, 250);
   }
 
-  close() {
+  close({ hubStopping = false } = {}) {
     if (this._closed) return;
     this._closed = true;
+    this._hubStopping = hubStopping;
     this.agents?.stopAll();
     clearInterval(this._ticker);
     for (const [id, p] of this.pendingCommands) {
@@ -139,6 +141,10 @@ export class Room extends EventEmitter {
     }
     this._save(true);
     this.emit('closed');
+  }
+
+  _stoppedError() {
+    return this._hubStopping ? new RoomError(HUB_STOPPING_MESSAGE, 503) : new RoomError(STOPPED_ROOM_MESSAGE, 410);
   }
 
   _changed(kind) {
@@ -837,7 +843,7 @@ export class Room extends EventEmitter {
 
   /** Run an action as `actor` (a member, or HUMAN). `join` needs no actor. */
   async call(action, actor, args = {}) {
-    if (this._closed) throw new RoomError(STOPPED_ROOM_MESSAGE, 410);
+    if (this._closed) throw this._stoppedError();
     const fn = ACTIONS[action];
     if (!fn) throw new RoomError(`Unknown action "${action}".`, 404);
     if (action !== 'join' && !actor) throw new RoomError('Not joined yet. Call join first (or pass your token).', 401);
@@ -1179,7 +1185,7 @@ const ACTIONS = {
       }
     }
 
-    if (this._closed) throw new RoomError(STOPPED_ROOM_MESSAGE, 410);
+    if (this._closed) throw this._stoppedError();
     // The app gave up on this call (its tool timeout): keep everything unread for the next one.
     if (aborted()) {
       this.emit('change', 'member');

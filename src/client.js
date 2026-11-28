@@ -3,7 +3,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { homeDir, hubFile, readJson, CLI_PATH, DEFAULT_PORT, PROJECT_DIR, VERSION } from './util.js';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, CLI_PATH, DEFAULT_PORT, PROJECT_DIR } from './util.js';
+
+const pauseFile = (home) => path.join(home, 'hub.pause.json');
+
+function activePause(home) {
+  const pause = readJson(pauseFile(home));
+  return pause?.until > Date.now() ? pause : null;
+}
+
+export function pauseHub(home, duration = 60_000) {
+  const pause = { id: randomUUID(), until: Date.now() + duration };
+  writeJson(pauseFile(home), pause, { mode: 0o600 });
+  return pause;
+}
+
+export function clearPause(home, pause) {
+  if (pause && readJson(pauseFile(home))?.id === pause.id) {
+    fs.rmSync(pauseFile(home), { force: true });
+  }
+}
 
 async function health(port) {
   try {
@@ -19,20 +40,52 @@ export async function runningHub(home = homeDir()) {
   const info = readJson(hubFile(home));
   if (!info?.port) return null;
   const h = await health(info.port);
-  return h?.app === 'crewroom' && h.hubId === info.hubId ? { ...info, version: h.version } : null;
+  return h?.app === 'crewroom' && h.hubId === info.hubId ? { ...info, version: h.version, build: h.build } : null;
 }
 
-/** Make sure a hub is running in the background; start one if needed. */
-export async function ensureHub({ home = homeDir(), port, quietSpawn = true } = {}) {
-  let existing = await runningHub(home);
-  // After an update, an old hub may still be running the old code: replace it. Rooms are
-  // saved and reopen, and apps reconnect by themselves.
-  if (existing && existing.version && existing.version !== VERSION) {
-    await hubApi(existing, 'shutdown', {}).catch(() => {});
-    for (let i = 0; i < 40 && (await runningHub(home)); i++) await new Promise((r) => setTimeout(r, 100));
-    existing = null;
+export async function stopHub(info, home) {
+  await hubApi(info, 'shutdown', { pause: false });
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    await delay(100);
+    if ((await runningHub(home))?.hubId !== info.hubId) return;
   }
-  if (existing) return existing;
+  throw new Error('The previous Crewroom hub did not stop.');
+}
+
+/** Background callers wait through a pause; an explicit start can resume and replace a stale hub. */
+export async function ensureHub({ home = homeDir(), port, quietSpawn = true, resume = false } = {}) {
+  let pause;
+  let existing;
+  for (;;) {
+    pause = activePause(home);
+    if (pause && !resume) {
+      await delay(Math.min(250, Math.max(1, pause.until - Date.now())));
+      continue;
+    }
+    existing = await runningHub(home);
+    if (resume || !activePause(home)) break;
+  }
+  if (!resume) return existing || launchHub(home, port, quietSpawn);
+
+  const expectedBuild = buildStamp();
+  if (existing?.build === expectedBuild) {
+    clearPause(home, pause);
+    return existing;
+  }
+  pause ||= pauseHub(home);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (existing) await stopHub(existing, home);
+    existing = await launchHub(home, port, quietSpawn);
+    if (existing.build === expectedBuild) {
+      clearPause(home, pause);
+      return existing;
+    }
+  }
+  throw new Error('Crewroom could not start the installed build. Try "crewroom start" again.');
+}
+
+async function launchHub(home, port, quietSpawn) {
   const logFile = path.join(home, 'hub.log');
   const out = fs.openSync(logFile, 'a');
   const args = [CLI_PATH, 'hub'];
@@ -48,7 +101,7 @@ export async function ensureHub({ home = homeDir(), port, quietSpawn = true } = 
   fs.closeSync(out);
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 150));
+    await delay(150);
     const info = await runningHub(home);
     if (info) return info;
   }

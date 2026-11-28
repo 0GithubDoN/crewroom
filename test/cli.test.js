@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { runningHub } from '../src/client.js';
 
 const run = promisify(execFile);
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crewroom.js');
@@ -63,9 +64,19 @@ test('stdio bridge: an app joins with the code, and survives a hub restart', asy
 
   // Restart the hub underneath the bridge.
   await cli(['stop', '--all']);
-  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(fs.existsSync(path.join(home, 'hub.pause.json')), 'shutdown persisted its pause');
+  let returned = false;
+  const pending = client.callTool({ name: 'room_status', arguments: {} })
+    .then((result) => ({ result }), (error) => ({ error }))
+    .finally(() => { returned = true; });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!(await runningHub(home)), 'the bridge must not restart the paused hub');
+  assert.equal(returned, false, 'the bridge waits for an explicit start');
+  await cli(['start', '--json']);
   // The bridge rejoins with the remembered token by itself.
-  const st = (await client.callTool({ name: 'room_status', arguments: {} })).content[0].text;
+  const { result, error } = await pending;
+  assert.ifError(error);
+  const st = result.content[0].text;
   assert.match(st, /^you: ChatGPT$/m);
   assert.match(st, /^room: Demo$/m);
 });

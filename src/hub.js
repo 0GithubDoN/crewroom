@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { Room, RoomError, HUMAN } from './room.js';
+import { Room, RoomError, HUMAN, HUB_STOPPING_MESSAGE } from './room.js';
 import { createMcpServer } from './mcp.js';
 import { inviteText, invitePrompt } from './invite.js';
 import { savedDiff } from './taskdiff.js';
@@ -19,7 +19,8 @@ import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
 import { avatarSvg } from './avatars.js';
-import { homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, VERSION } from './util.js';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, VERSION } from './util.js';
+import { pauseHub } from './client.js';
 
 const DASHBOARD = new URL('../public/dashboard.html', import.meta.url);
 const MAX_BODY = 40 * 1024 * 1024;
@@ -182,12 +183,13 @@ export class Hub {
   // ---------------- lifecycle ----------------
 
   async start() {
+    this.build = buildStamp();
     this._loadRegistry();
     this.server = http.createServer((req, res) => this._handle(req, res));
     this.server.requestTimeout = 0; // long-polling waits
     this.server.headersTimeout = 60_000;
     this.port = await this._listen(this.requestedPort);
-    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
+    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
     this._gc = setInterval(() => this._cleanup(), 10 * 60_000);
     this._usageTimer = setInterval(() => this.refreshUsage(), 20_000);
     // A new version on GitHub shows on the dashboard (checked every 6 hours; never blocks anything).
@@ -262,12 +264,13 @@ export class Hub {
   }
 
   async stop() {
+    this.stopping = true;
     clearInterval(this._gc);
     clearInterval(this._usageTimer);
     clearInterval(this._updateTimer);
     this.tunnel.handle?.stop();
     for (const s of this.sessions.values()) await s.transport.close().catch(() => {});
-    for (const room of this.rooms.values()) room.close();
+    for (const room of this.rooms.values()) room.close({ hubStopping: true });
     const info = readJson(hubFile(this.home));
     if (info?.hubId === this.id) fs.rmSync(hubFile(this.home), { force: true });
     await new Promise((resolve) => {
@@ -309,8 +312,11 @@ export class Hub {
     const url = new URL(req.url, 'http://x');
     const parts = url.pathname.split('/').filter(Boolean);
     const local = this._isLocal(req);
+    if (this.stopping && (url.pathname === '/health' || ['r', 'mcp'].includes(parts[0]))) {
+      throw new RoomError(HUB_STOPPING_MESSAGE, 503);
+    }
 
-    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, hubId: this.id, rooms: this.rooms.size } : { ok: true, app: 'crewroom' });
+    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, rooms: this.rooms.size } : { ok: true, app: 'crewroom' });
 
     if (url.pathname === '/') {
       if (!local) return sendText(res, 200, 'Crewroom. Ask your human for an invite link.\n');
@@ -371,8 +377,10 @@ export class Hub {
     }
     if (what === 'shutdown') {
       // Save and close every room before answering, so "crewroom stop" returns only when all data is on disk.
+      if (body.pause !== false) pauseHub(this.home);
+      this.stopping = true;
       this.tunnel.handle?.stop();
-      for (const room of this.rooms.values()) room.close();
+      for (const room of this.rooms.values()) room.close({ hubStopping: true });
       this.rooms.clear();
       sendJson(res, 200, { ok: true });
       setTimeout(() => this.stop().then(() => process.exit(0)), 50);
