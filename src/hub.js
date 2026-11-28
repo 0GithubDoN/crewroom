@@ -4,6 +4,7 @@
 // reach it unless you turn on a public link.
 
 import http from 'node:http';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -22,6 +23,7 @@ import { homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_P
 
 const DASHBOARD = new URL('../public/dashboard.html', import.meta.url);
 const MAX_BODY = 40 * 1024 * 1024;
+const mcpWaitDelivery = new AsyncLocalStorage();
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 export class Hub {
@@ -532,12 +534,7 @@ export class Hub {
       if (action === 'join') return sendJson(res, 200, await room.call('join', null, { via: local ? 'cli' : 'http (public link)', ...args, token: tok }));
       const member = room.memberByToken(tok);
       if (!member) throw new RoomError('Missing or unknown token. Join first.', 401);
-      // A CLI wait that gets killed (e.g. a background command) must not swallow messages.
-      if (action === 'wait') {
-        const ac = new AbortController();
-        res.on('close', () => { if (!res.writableEnded) ac.abort(); });
-        args.signal = ac.signal;
-      }
+      if (action === 'wait') args.delivery = waitDelivery(res);
       const result = JSON.stringify(await room.call(action, member, args));
       room.account(member, JSON.stringify(args).length, result.length);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -561,15 +558,21 @@ export class Hub {
       }
     }
 
+    const requests = Array.isArray(body) ? body : [body];
+    const isWait = requests.some((message) => message?.method === 'tools/call' && message.params?.name === 'wait_for_updates');
+    const handle = (transport) => {
+      const run = () => transport.handleRequest(req, res, body);
+      return isWait ? mcpWaitDelivery.run(waitDelivery(res), run) : run();
+    };
     if (sid) {
       const s = this.sessions.get(sid);
       if (!s) return sendJson(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
       s.lastUsed = Date.now();
-      return s.transport.handleRequest(req, res, body);
+      return handle(s.transport);
     }
 
     const initializing = req.method === 'POST' && (Array.isArray(body) ? body.some((m) => isInitializeRequest(m)) : isInitializeRequest(body));
-    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait });
+    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait, waitDelivery: () => mcpWaitDelivery.getStore() });
     let transport;
     if (initializing) {
       transport = new StreamableHTTPServerTransport({
@@ -584,11 +587,23 @@ export class Hub {
       res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
     }
     await server.connect(transport);
-    await transport.handleRequest(req, res, body);
+    await handle(transport);
   }
 }
 
 // ---------------- helpers ----------------
+
+// A wait can update the room's delivery state only after its response was written.
+function waitDelivery(res) {
+  const controller = new AbortController();
+  res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  return {
+    signal: controller.signal,
+    onWritten(commit) {
+      res.once('finish', () => { if (!controller.signal.aborted && res.statusCode < 400) commit(); });
+    },
+  };
+}
 
 /** ?profile=lite and ?wait=<seconds> on the MCP URL (set by `crewroom connect` per app). */
 function mcpOptions(url) {
@@ -647,13 +662,42 @@ function homePage(hub) {
   const rooms = hub.listRooms().map((r) => {
     const l = hub.links(r);
     const s = r.snapshot({ messageLimit: 0 });
-    const online = s.members.filter((m) => m.status !== 'offline').length;
-    return `<li><a href="${esc(l.dashboard)}"><b>${esc(r.s.name)}</b></a> <span class="m">${esc(r.code)} · ${s.members.length} member(s), ${online} active · ${esc(r.projectRoot)}</span></li>`;
+    const live = s.members.filter((m) => m.status === 'working' || m.status === 'listening').length;
+    return `<div class="card room"><div class="r-main"><div class="r-top"><a class="r-name" href="${esc(l.dashboard)}">${esc(r.s.name)}</a><span class="code">${esc(r.code)}</span><span class="pill"><span class="dot ${live ? 'ok' : 'idle'}"></span>${live}/${s.members.length} live</span></div><div class="r-path">${esc(r.projectRoot)}</div></div><a class="btn primary" href="${esc(l.dashboard)}">Open dashboard</a></div>`;
   }).join('');
+  const tState = hub.tunnel.state;
+  const tDot = tState === 'on' || tState === 'custom' ? 'ok' : tState === 'error' ? 'bad' : 'off';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crewroom</title>
-<style>:root{--bg:#f6f7f9;--fg:#1d2228;--m:#6b7480;--a:#3b6fd8}@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e6e9ed;--m:#8d96a1;--a:#6b9bff}}
-body{margin:0;padding:32px 16px;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}main{max-width:760px;margin:auto}a{color:var(--a)}li{margin:10px 0}.m{color:var(--m);font-size:13px;display:block}code{background:rgba(127,127,127,.15);padding:1px 5px;border-radius:4px}</style></head>
-<body><main><h1>Crewroom</h1><p class="m">Hub ${esc(VERSION)} on ${esc(hub.localBase)} · public link: ${esc(hub.tunnel.state)}</p>
-<h2>Open rooms</h2>${rooms ? `<ul>${rooms}</ul>` : '<p class="m">No rooms yet. Run <code>crewroom start</code> in a project folder.</p>'}
-<h2>Connect your AI apps (once)</h2><p>Run <code>crewroom connect</code> in a terminal. It sets up Claude desktop, Claude Code, Codex, Antigravity, Cursor, Windsurf, VS Code and Gemini CLI.</p></main></body></html>`;
+<script>(()=>{try{const t=localStorage.getItem('crewroom-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch{}})();</script>
+<style>
+:root,:root[data-theme="light"]{color-scheme:light;--bg:#FAFAFA;--surface:#FFFFFF;--surface-2:#F4F4F5;--border:#E4E4E7;--border-strong:#D4D4D8;--text:#18181B;--text-2:#52525B;--text-3:#71717A;--accent:#2563EB;--accent-hover:#1D4ED8;--ok:#15803D;--bad:#DC2626;--idle:#A1A1AA}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#09090B;--surface:#111114;--surface-2:#18181C;--border:#27272A;--border-strong:#3F3F46;--text:#F4F4F5;--text-2:#A1A1AA;--text-3:#71717A;--accent:#2563EB;--accent-hover:#3B82F6;--ok:#22C55E;--bad:#EF4444;--idle:#52525B}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#09090B;--surface:#111114;--surface-2:#18181C;--border:#27272A;--border-strong:#3F3F46;--text:#F4F4F5;--text-2:#A1A1AA;--text-3:#71717A;--accent:#2563EB;--accent-hover:#3B82F6;--ok:#22C55E;--bad:#EF4444;--idle:#52525B}
+*{box-sizing:border-box}body{margin:0;padding:36px 20px;background:var(--bg);color:var(--text);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:740px;margin:0 auto}.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:18px;border-bottom:1px solid var(--border);margin-bottom:24px}
+.logo{width:28px;height:28px;border-radius:6px;background:var(--text);color:var(--surface);display:grid;place-items:center;flex:none}
+.logo svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7}
+h1{margin:0;font-size:18px;font-weight:600;letter-spacing:-.015em}
+h2{margin:24px 0 10px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border);font-size:12px;color:var(--text-2);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}.dot.ok{background:var(--ok)}.dot.idle{background:var(--idle)}.dot.bad{background:var(--bad)}.dot.off{border:1.5px solid var(--border-strong)}
+.list{display:grid;gap:10px}.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px 16px}
+.room{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:border-color .12s}.room:hover{border-color:var(--border-strong)}
+.r-main{min-width:0;flex:1}.r-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.r-name{font-weight:600;font-size:15px;color:var(--text);text-decoration:none}.r-name:hover{text-decoration:underline}
+.code{font:12px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 6px;border-radius:4px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-2)}
+.r-path{margin-top:4px;font:12px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text-3);overflow-wrap:anywhere}
+.btn{display:inline-flex;align-items:center;padding:6px 12px;border-radius:6px;font-size:13px;font-weight:500;text-decoration:none;white-space:nowrap;border:1px solid var(--border);background:var(--surface);color:var(--text)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.empty{color:var(--text-2);font-size:13.5px;margin:0}p{margin:0;color:var(--text-2);font-size:13.5px}
+code{font:12.5px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface-2);border:1px solid var(--border);padding:1px 6px;border-radius:4px;color:var(--text)}
+</style></head>
+<body><main>
+<div class="top"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></span><h1>Crewroom</h1><div class="meta"><span class="pill">v${esc(VERSION)} · ${esc(hub.localBase)}</span><span class="pill"><span class="dot ${tDot}"></span>Public: ${esc(tState)}</span></div></div>
+<h2>Open rooms</h2>
+${rooms ? `<div class="list">${rooms}</div>` : '<div class="card"><p class="empty">No rooms open yet. Run <code>crewroom start</code> in a project folder.</p></div>'}
+<h2>Connect your AI apps</h2>
+<div class="card"><p>Run <code>crewroom connect</code> once in a terminal to set up Claude Desktop, Claude Code, Codex, Antigravity, Cursor, Windsurf, VS Code, and Gemini CLI.</p></div>
+</main></body></html>`;
 }

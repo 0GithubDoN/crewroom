@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RoomError, RULES } from './room.js';
+import { RoomError } from './room.js';
 import { normalizeCode, VERSION, IMAGE_EXTS, writeJson, identityPath } from './util.js';
 import { formatWait, compactJson } from './format.js';
 
@@ -27,11 +27,11 @@ export function createMcpServer(ctx) {
   const server = new McpServer(
     { name: 'crewroom', version: VERSION },
     {
+      // Kept to a short primer: some apps repeat this text in every tool description, so the
+      // full room rules come once, in the join_room result, instead.
       instructions: [
         'Crewroom is a team room: several AI assistants from different apps work on one project together while their human watches a live dashboard.',
-        'When the user gives you a Crewroom invite link or code (like ABCD-EFGH-JKLM), call join_room. Then loop: wait_for_updates -> act with your own tools -> report -> wait_for_updates.',
-        'Split work: hand tasks to teammates (ask_member, to "auto:<skill>" picks a free one) instead of doing everything yourself. Keep messages short.',
-        ...RULES,
+        'When the user gives you a Crewroom invite link or code (like ABCD-EFGH-JKLM), call join_room and follow the rules it returns. Then loop: wait_for_updates -> act with your own tools -> report -> wait_for_updates.',
       ].join('\n'),
     },
   );
@@ -108,13 +108,18 @@ export function createMcpServer(ctx) {
     WRITE,
     async (args) => {
       try {
-        let room = null;
-        if (args.token) room = hub.findMember(args.token)?.room || null;
-        if (!room && ctx.roomCode) room = hub.room(ctx.roomCode);
-        if (!room && args.invite) {
-          const code = normalizeCode(args.invite);
-          if (!code) throw new RoomError('That does not look like a Crewroom invite code (ABCD-EFGH-JKLM, or a link containing /r/ABCD-EFGH-JKLM).');
-          room = hub.room(code);
+        const inviteCode = args.invite ? normalizeCode(args.invite) : null;
+        if (args.invite && !inviteCode) throw new RoomError('That does not look like a Crewroom invite code (ABCD-EFGH-JKLM, or a link containing /r/ABCD-EFGH-JKLM).');
+        if (ctx.roomCode && inviteCode && ctx.roomCode !== inviteCode) {
+          throw new RoomError('The invite does not match this MCP room. Use the MCP endpoint from that invite, or use the local Crewroom connector.');
+        }
+        const expectedCode = ctx.roomCode || inviteCode;
+        let room = args.token ? hub.findMember(args.token)?.room : null;
+        if (room && expectedCode && room.code !== expectedCode) {
+          throw new RoomError('The rejoin token belongs to a different room. Use the token for this room or join with the invite.');
+        }
+        if (!room && expectedCode) {
+          room = hub.room(expectedCode);
           if (!room) throw new RoomError('No room with that code is open on this computer. Ask the human to run "crewroom start" in the project folder (or check the code).', 404);
         }
         if (!room) {
@@ -154,7 +159,7 @@ export function createMcpServer(ctx) {
     // Public links go through a tunnel that drops requests after ~100s, so keep those waits shorter.
     act('wait', (a, extra) => {
       const seconds = a.timeout_seconds ?? defaultWait;
-      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), signal: extra?.signal };
+      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), signal: extra?.signal, delivery: ctx.waitDelivery?.() };
     }, formatWait),
   );
 

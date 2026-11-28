@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createTwoFilesPatch } from 'diff';
+import { formatPatch, structuredPatch } from 'diff';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.crewroom', 'dist', 'build', '.next', 'out', 'coverage', '__pycache__', '.venv', 'venv', 'target', '.idea', '.vscode']);
 const MAX_FILE = 1_000_000;
@@ -100,12 +100,19 @@ export function diffTask(projectRoot, dataDir, task) {
       changes.push({ file: rel, note: 'binary file changed' });
       continue;
     }
-    const patch = createTwoFilesPatch(`a/${rel}`, `b/${rel}`, before, after, '', '', { context: 3 }).replace(/^=+\n/, '');
-    const lines = patch.split('\n');
-    const added = lines.filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
-    const removed = lines.filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
+    // Git stores normalized text while a Windows worktree or task snapshot can use CRLF.
+    const patch = structuredPatch(`a/${rel}`, `b/${rel}`, before, after, '', '', { context: 3, stripTrailingCr: true });
+    if (!patch.hunks.length) continue;
+    let added = 0;
+    let removed = 0;
+    for (const hunk of patch.hunks) {
+      for (const line of hunk.lines) {
+        if (line.startsWith('+')) added++;
+        else if (line.startsWith('-')) removed++;
+      }
+    }
     changes.push({ file: rel, added, removed, ...(own.has(rel) ? {} : { note: 'not in the task\'s files (maybe changed by someone else)' }) });
-    if (diff.length < MAX_DIFF) diff += `${patch}\n`;
+    if (diff.length < MAX_DIFF) diff += `${formatPatch(patch).replace(/^=+\n/, '')}\n`;
   }
   if (diff.length > MAX_DIFF) diff = `${diff.slice(0, MAX_DIFF)}\n… (diff cut at ${MAX_DIFF} characters)`;
   try {

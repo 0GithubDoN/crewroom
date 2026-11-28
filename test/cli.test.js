@@ -99,6 +99,42 @@ test('stdio bridge: one long wait spans several hub calls, wakes on news, and li
   assert.match(r.content[0].text, /@Waiter ping/);
 });
 
+test('stdio bridge stops sending progress after a wait is cancelled', { timeout: 10_000 }, async (t) => {
+  await cli(['start', '--json']);
+  const links = JSON.parse((await cli(['links', '--json'])).stdout);
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [CLI, 'mcp'],
+    env: { ...env, CREWROOM_WAIT_CHUNK: '1', CREWROOM_KEEPALIVE_MS: '100' },
+    stderr: 'pipe',
+  });
+  const client = new Client({ name: 'cancel-wait-sim', version: '1.0.0' });
+  await client.connect(transport);
+  t.after(() => client.close());
+  await client.callTool({ name: 'join_room', arguments: { invite: links.code, name: 'Cancelled Waiter' } });
+  await client.callTool({ name: 'wait_for_updates', arguments: { timeout_seconds: 0 } });
+
+  const controller = new AbortController();
+  let lateProgress = 0;
+  const onmessage = transport.onmessage;
+  transport.onmessage = (message) => {
+    if (controller.signal.aborted && message.method === 'notifications/progress') lateProgress++;
+    onmessage(message);
+  };
+  let firstProgress;
+  const progress = new Promise((resolve) => { firstProgress = resolve; });
+  const pending = client.callTool({ name: 'wait_for_updates', arguments: { timeout_seconds: 12 } }, undefined, {
+    signal: controller.signal, onprogress: firstProgress,
+  });
+  await progress;
+  controller.abort();
+  await assert.rejects(pending);
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(lateProgress, 0);
+  const status = await client.callTool({ name: 'room_status', arguments: { scope: 'me' } });
+  assert.ok(!status.isError);
+});
+
 test('connect writes app configs (JSON + TOML), keeps other servers, and disconnect removes them', async () => {
   fs.mkdirSync(path.join(fakeUserHome, '.cursor'), { recursive: true });
   fs.writeFileSync(path.join(fakeUserHome, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));

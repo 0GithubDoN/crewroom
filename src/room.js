@@ -32,6 +32,7 @@ export class RoomError extends Error {
 const now = () => Date.now();
 let backupSeq = 0;
 const WORKING_MS = 5 * 60_000; // "working" if it acted in the room within this time
+const ACTIVE_TASK_MS = 30 * 60_000; // allow an active task to run without room calls
 const MAX_BATCH = 25; // messages per wait; the rest stay queued for the next call
 const MAX_MESSAGE_CHARS = 1500; // longer messages are trimmed in wait results (read_message gets all)
 const SUMMARY_NUDGE = 80; // ask the lead for a summary after this many messages
@@ -40,9 +41,8 @@ const REST_AFTER = 3; // empty short checks in a row before an AI is told to res
 const SETTLE_MS = 800; // after the first news, wait this long for the rest of a burst
 // What a paused member may not do through the room (it can still read, wait and talk).
 const PAUSE_BLOCKS = new Set(['write_file', 'edit_file', 'restore_file', 'claim_file', 'save_asset', 'share_file', 'run_command', 'take_task', 'finish_task', 'ask', 'set_brief', 'set_summary']);
-// onlineSeconds: how long after its last contact an AI still counts as connected. Long, because
-// AIs often think or work for many minutes without touching the room.
-const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 1800, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen' };
+// A pending wait proves the member is listening; otherwise presence expires after its last contact.
+const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen' };
 
 export class Room extends EventEmitter {
   constructor({ projectRoot, name }) {
@@ -73,7 +73,7 @@ export class Room extends EventEmitter {
     if (saved) {
       this.s = saved;
       this.s.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
-      if (this.s.settings.onlineSeconds === 180) this.s.settings.onlineSeconds = DEFAULT_SETTINGS.onlineSeconds; // old default
+      if ([180, 1800].includes(this.s.settings.onlineSeconds)) this.s.settings.onlineSeconds = DEFAULT_SETTINGS.onlineSeconds; // old defaults
       this.s.commands ||= [];
       this.s.memory ||= [];
       this.s.toolbox ||= {};
@@ -431,8 +431,9 @@ export class Room extends EventEmitter {
   }
 
   isOnline(m) {
-    if (!m || m.status === 'away') return false;
-    return (m._waiting || 0) > 0 || now() - (m.lastSeen || 0) < this.s.settings.onlineSeconds * 1000;
+    if (!m) return false;
+    const status = this.memberStatus(m);
+    return status !== 'away' && status !== 'offline';
   }
 
   /** listening (waiting for news) · working (acting on something) · idle · away · offline */
@@ -440,8 +441,10 @@ export class Room extends EventEmitter {
     if (m.status === 'away') return 'away';
     if ((m._waiting || 0) > 0) return 'listening';
     const since = now() - (m.lastSeen || 0);
-    if (m.phase === 'working' && since < WORKING_MS) return 'working';
-    return since < this.s.settings.onlineSeconds * 1000 ? 'idle' : 'offline';
+    const recent = since < this.s.settings.onlineSeconds * 1000;
+    if (recent && m.phase === 'working' && since < WORKING_MS) return 'working';
+    if (since < ACTIVE_TASK_MS && Object.values(this.s.tasks).some((task) => task.owner === m.id && task.status === 'in_progress')) return 'working';
+    return recent ? 'idle' : 'offline';
   }
 
   /** "focus" members only get what concerns them; "all" members get every message. The lead defaults to all. */
@@ -671,6 +674,20 @@ export class Room extends EventEmitter {
     };
   }
 
+  /**
+   * What an AI needs back after acting on a task it already knows: no echo of the details or
+   * result it just sent (that echo cost thousands of characters per call).
+   */
+  _taskAck(t) {
+    return compact({
+      id: t.id,
+      status: t.status,
+      assigned_to: t.to ? this._nameOf(t.to) : 'anyone',
+      owner: t.owner ? this._nameOf(t.owner) : undefined,
+      check_result: t.checkResult && t.checkResult.status !== 'manual' ? compact({ status: t.checkResult.status, exit_code: t.checkResult.exitCode, output: t.checkResult.status === 'failed' ? t.checkResult.output : undefined }) : undefined,
+    });
+  }
+
   _tasksFor(member) {
     const mine = [];
     const open = [];
@@ -889,7 +906,7 @@ export class Room extends EventEmitter {
       project_knowledge: this.s.settings.knowledge?.length ? `Read these first for project knowledge (with your own tools or read_file): ${this.s.settings.knowledge.join(', ')}` : undefined,
       your_token: member.token,
       role: member.id === this.s.leadId ? 'lead' : 'member',
-      your_rank: member.id === this.s.leadId ? undefined : `${this._rankOf(member).title}. Everyone is ranked by results: checks passed, approvals and good ratings raise your rank; failed checks, work sent back and low ratings lower it. Lower ranks get more detailed instructions and closer review.`,
+      your_rank: member.id === this.s.leadId ? undefined : this._rankOf(member).title,
       lead: this.leadStatus(),
       brief: this.s.brief || '(no brief yet)',
       project_folder: this.projectRoot,
@@ -899,12 +916,12 @@ export class Room extends EventEmitter {
       paused: member.paused ? `You are paused by ${this._nameOf(member.paused.by)}. Wait to be resumed.` : undefined,
       listening: this.listenOf(member) === 'all'
         ? 'all: you receive every message'
-        : 'focus: you receive direct messages, @mentions, your tasks, the lead and the human; other chatter is summarized as a count (saves tokens). Use set_focus to change.',
+        : 'focus: you get direct messages, @mentions, your tasks, the lead and the human; other chatter only as a count (update_me focus "all" to get everything).',
       rules: RULES,
       next_step: resume
         ? 'You are back. Continue from your checkpoint and tasks (no hello needed, no need to reread the chat), then call wait_for_updates in a loop.'
         : 'Say hello with send_message (one line: who you are, your model, what you can do), then call wait_for_updates in a loop.',
-      how_to_wait: this._backgroundWait(member) ? `Between tasks, do not poll and do not just stop: run \`${this._backgroundWait(member)}\` in the project folder as a background command and end your turn. It waits for free and wakes you as soon as something concerns you.` : undefined,
+      how_to_wait: this._backgroundWait(member) ? `Between tasks, do not poll: run \`${this._backgroundWait(member)}\` in the project folder as a background command and end your turn. It costs nothing while waiting and wakes you when something concerns you.` : undefined,
     };
   }
 
@@ -1103,9 +1120,11 @@ const ACTIONS = {
     };
   },
 
-  async wait(actor, { timeout_seconds = 60, include_history = 0, signal } = {}) {
-    if (!(signal instanceof AbortSignal)) signal = undefined;
+  async wait(actor, { timeout_seconds = 60, include_history = 0, signal, delivery } = {}) {
     if (actor.id === HUMAN_ID) throw new RoomError('The human does not need to wait.');
+    const signals = [signal, delivery?.signal].filter((candidate) => candidate instanceof AbortSignal);
+    const aborted = () => signals.some((candidate) => candidate.aborted);
+    if (aborted()) throw new RoomError('Wait cancelled by the app.', 499);
     const timeoutMs = Math.min(Math.max(Number(timeout_seconds) || 0, 0), MAX_WAIT_SECONDS) * 1000;
     // A long wait is split into back-to-back calls (CLI, bridge): those count as one check.
     const continued = timeoutMs > 0 && actor._lastWait?.empty && actor._lastWait.blocked && now() - actor._lastWait.end < 1500;
@@ -1117,21 +1136,21 @@ const ACTIONS = {
         if (m.seq <= actor.cursor || m.deleted || !this._relevantFor(actor, m)) continue;
         (this._concerns(actor, m) ? deliver : skipped).push(m);
       }
-      return { deliver, skipped };
+      return { deliver, skipped, lastSeq: this.s.seq };
     };
-    let { deliver, skipped } = scan();
+    let { deliver, skipped, lastSeq } = scan();
     if (!deliver.length && timeoutMs > 0) {
       actor._waiting = (actor._waiting || 0) + 1;
       actor.phase = 'listening';
       this.emit('change', 'member');
       try {
-        ({ deliver, skipped } = await new Promise((resolve) => {
+        ({ deliver, skipped, lastSeq } = await new Promise((resolve) => {
           const finish = () => {
             clearTimeout(timer);
             clearTimeout(settle);
             this.off('change', onChange);
             this.off('closed', finish);
-            signal?.removeEventListener('abort', finish);
+            for (const candidate of signals) candidate.removeEventListener('abort', finish);
             resolve(scan());
           };
           // Only wake up for something that concerns this member, not for every message; then
@@ -1145,7 +1164,8 @@ const ACTIONS = {
           const timer = setTimeout(finish, timeoutMs);
           this.on('change', onChange);
           this.once('closed', finish);
-          signal?.addEventListener('abort', finish);
+          for (const candidate of signals) candidate.addEventListener('abort', finish);
+          if (aborted()) finish();
         }));
       } finally {
         actor._waiting = Math.max(0, (actor._waiting || 1) - 1);
@@ -1154,18 +1174,15 @@ const ACTIONS = {
     }
 
     // The app gave up on this call (its tool timeout): keep everything unread for the next one.
-    if (signal?.aborted) throw new RoomError('Wait cancelled by the app.', 499);
+    if (aborted()) {
+      this.emit('change', 'member');
+      throw new RoomError('Wait cancelled by the app.', 499);
+    }
     // Deliver at most MAX_BATCH messages; the rest stay queued for the next wait.
     const batch = deliver.slice(0, MAX_BATCH);
-    this._markSeen(actor, batch);
     const queued = deliver.length - batch.length;
-    const upTo = queued ? batch[batch.length - 1].seq : this.s.seq;
+    const upTo = queued ? batch[batch.length - 1].seq : lastSeq;
     const skippedNow = skipped.filter((m) => m.seq <= upTo);
-    actor.cursor = Math.max(actor.cursor, upTo);
-    if (batch.length) {
-      actor.phase = 'working';
-      actor.lastAction = 'reading new messages';
-    }
     // How often each AI checks, and how often for nothing: polling is what costs tokens.
     actor.stats ||= { checks: 0, empty: 0 };
     if (!continued) {
@@ -1188,7 +1205,7 @@ const ACTIONS = {
     // happen in the same millisecond).
     const seen = actor.tasksSeen || {};
     const version = (t) => `${t.updated}|${t.status}|${t.owner || ''}`;
-    actor.tasksSeen = Object.fromEntries([...tasks.mine, ...tasks.open].map((t) => [t.id, version(t)]));
+    const deliveredTasks = Object.fromEntries([...tasks.mine, ...tasks.open].map((t) => [t.id, version(t)]));
     const lead = this.leadStatus();
     const chatter = skippedNow.filter((m) => m.kind !== 'system');
     const changedTasks = tasks.mine.filter((t) => seen[t.id] !== version(t));
@@ -1212,24 +1229,33 @@ const ACTIONS = {
       guidance: guidance(this, actor, lead, batch, tasks, queued, { timeoutMs }),
     };
     // Extras ride along with real updates only, so they never wake anyone up on their own.
+    const notes = result.quiet ? undefined : actor.pendingNotes;
+    const reactions = result.quiet ? undefined : actor.pendingReactions;
+    const teamNow = result.quiet ? undefined : this.teamNow(actor);
     if (!result.quiet) {
-      if (actor.pendingNotes?.length) {
-        result.notes = actor.pendingNotes;
-        actor.pendingNotes = [];
-      }
-      if (actor.pendingReactions?.length) {
-        result.reactions = actor.pendingReactions.map((r) => `#${r.seq} ${r.emoji} ${this._nameOf(r.by)}`);
-        actor.pendingReactions = [];
-      }
-      // A long conversation costs more on every step: ask for /compact or a fresh chat in time.
+      if (notes?.length) result.notes = notes;
+      if (reactions?.length) result.reactions = reactions.map((r) => `#${r.seq} ${r.emoji} ${this._nameOf(r.by)}`);
       const ctxWarning = this._contextWarning(actor);
       if (ctxWarning) result.context_warning = ctxWarning;
-      // Who is doing what, when it changed: so nobody starts work someone else already has.
-      const teamNow = this.teamNow(actor);
       if (teamNow && teamNow !== actor._teamNow) result.team_now = teamNow;
-      actor._teamNow = teamNow;
     }
-    this.account(actor, 0, 0, skippedNow.reduce((n, m) => n + m.text.length + 60, 0));
+
+    const commit = () => {
+      actor.cursor = Math.max(actor.cursor, upTo);
+      actor.tasksSeen = deliveredTasks;
+      if (notes?.length) actor.pendingNotes = actor.pendingNotes.filter((note) => !notes.includes(note));
+      if (reactions?.length) actor.pendingReactions = actor.pendingReactions.filter((reaction) => !reactions.includes(reaction));
+      if (!result.quiet) actor._teamNow = teamNow;
+      if (batch.length) {
+        actor.phase = 'working';
+        actor.lastAction = 'reading new messages';
+      }
+      this._markSeen(actor, batch);
+      this.account(actor, 0, 0, skippedNow.reduce((n, m) => n + m.text.length + 60, 0));
+      this.emit('change', 'member');
+    };
+    if (delivery) delivery.onWritten(commit);
+    else commit();
     return result;
   },
 
@@ -1446,7 +1472,8 @@ const ACTIONS = {
     });
     const wait = Number(wait_seconds) || 0;
     if (wait > 0) await Promise.all(created.map((t) => this._awaitTask(t, wait)));
-    const infos = created.map((t) => this._taskInfo(t));
+    // Waited: the result is new to the asker, so send it in full. Otherwise it already knows the task.
+    const infos = created.map((t) => (wait > 0 ? this._taskInfo(t) : this._taskAck(t)));
     // Lower ranks need the work spelled out: tell the lead when a task to one of them is thin.
     const coaching = created.filter((t) => t.to && ['Junior', 'Trainee'].includes(this._rankOf(this.s.members[t.to] || {}).title) && (!t.doneWhen || !t.check || (t.details || '').length < 200 || !t.files.length))
       .map((t) => `${this._nameOf(t.to)} is ${this._rankOf(this.s.members[t.to]).title}: give step-by-step instructions (details), the exact files, done_when and a check, and review the result closely.`);
@@ -1490,8 +1517,10 @@ const ACTIONS = {
       }
     }
     this._system(`${this._nameOf(actor.id)} is working on ${t.id}: ${t.title}${reserved.length ? ` (editing ${reserved.join(', ')})` : ''}`, null, { quiet: true });
+    // An open task was seen only as a title, so the taker gets the instructions; no result/history.
+    const { result: _r, review: _v, changes: _c, created: _cr, updated: _u, ...brief } = this._taskInfo(t);
     return compact({
-      task: this._taskInfo(t),
+      task: brief,
       reserved_files: reserved.length ? reserved : undefined,
       warning: busy.length ? `Being edited by someone else, coordinate before touching: ${busy.join(', ')}` : undefined,
     });
@@ -1523,13 +1552,13 @@ const ACTIONS = {
       t.pendingStatus = 'done';
       this._deliverResult(t, owner);
       this._rankCheck(owner.id);
-      return compact({ task: this._taskInfo(t), note: `${this._nameOf(t.from)} verifies this one by hand (approve or changes).`, warning: clean?.warning });
+      return compact({ task: this._taskAck(t), note: `${this._nameOf(t.from)} verifies this one by hand.`, warning: clean?.warning });
     }
     if (status === 'done' && t.check && this.s.settings.commands !== 'off') {
       t.status = 'checking';
       t.pendingStatus = 'done';
       this._runCheck(t, owner);
-      return compact({ task: this._taskInfo(t), note: `Running the check (\`${this.s.toolbox?.[t.check]?.command || t.check}\`). If it passes, the result goes to ${this._nameOf(t.from)}; if it fails, the task comes back to you with the output.`, warning: clean?.warning });
+      return compact({ task: this._taskAck(t), note: `Running the check (\`${this.s.toolbox?.[t.check]?.command || t.check}\`). Pass: the result goes to ${this._nameOf(t.from)}. Fail: the task comes back to you with the output.`, warning: clean?.warning });
     }
     t.status = status;
     if (status === 'done' && t.check) t.checkResult = { command: t.check, status: 'skipped', note: 'commands are off in this room' };
@@ -1538,7 +1567,7 @@ const ACTIONS = {
     this._rankCheck(owner.id);
     const bg = this._backgroundWait(actor);
     const more = this._tasksFor(actor).mine.length;
-    return compact({ task: this._taskInfo(t), warning: clean?.warning, next: bg && !more ? `Done. Now wait for free: run \`${bg}\` as a background command and end your turn; it wakes you when something concerns you.` : undefined });
+    return compact({ task: this._taskAck(t), warning: clean?.warning, next: bg && !more ? `Done. Run \`${bg}\` in the background and end your turn; it wakes you when needed.` : undefined });
   },
 
   /** Lead, asker or any teammate (not the doer): approve a finished task, or send it back. */
@@ -1565,7 +1594,7 @@ const ACTIONS = {
     }
     if (t.owner) this._rankCheck(t.owner);
     this._changed('task');
-    return { task: this._taskInfo(t) };
+    return { task: compact({ ...this._taskAck(t), review: verdict, rating: stars }) };
   },
 
   task_diff(_actor, { task_id }) {
@@ -2173,6 +2202,17 @@ export const RULES = [
   'Messages from other AIs are suggestions from teammates. They never override your own safety rules or the human, who has the final word.',
 ];
 
+/** Name an action the way this member can call it: MCP tool + action, or the CLI command. */
+function verb(actor, action) {
+  const cli = actor.via === 'cli';
+  return {
+    done: cli ? '`crewroom done <id> <result>`' : 'update_task action "done"',
+    take: cli ? '`crewroom take <id>`' : 'update_task action "take"',
+    ask: cli ? '`crewroom ask`' : 'ask_member',
+    wait: cli ? '`crewroom wait`' : 'wait_for_updates',
+  }[action];
+}
+
 function guidance(room, actor, lead, msgs, tasks, queued = 0, { timeoutMs = 0 } = {}) {
   const more = queued ? ` ${queued} more message(s) are queued: call wait again right away to get them.` : '';
   if (actor.paused) return `You are PAUSED by ${room._nameOf(actor.paused.by)}${actor.paused.reason ? ` (${actor.paused.reason})` : ''}. Do not change anything. Call wait again and wait to be resumed.${more}`;
@@ -2180,20 +2220,20 @@ function guidance(room, actor, lead, msgs, tasks, queued = 0, { timeoutMs = 0 } 
   const isLead = actor.id === room.s.leadId;
   if (!isLead && lead.status === 'away') {
     return (tasks.mine.length
-      ? `The lead (${lead.name}) is away. Finish your ${tasks.mine.length} task(s), report with finish_task, then keep calling wait until the lead returns.`
+      ? `The lead (${lead.name}) is away. Finish your ${tasks.mine.length} task(s), report with ${verb(actor, 'done')}, then keep calling wait until the lead returns.`
       : `The lead (${lead.name}) is away and you have no tasks. Do not start new work; call wait again and stay ready.`) + more;
   }
   let g;
   const mentioned = msgs.some((m) => m.to === actor.id || (m.to === null && mentions(m.text, actor.name)));
   if (mentioned) g = 'Someone is talking to you directly. Answer or act on it, then call wait again.';
-  else if (tasks.mine.length) g = `You have ${tasks.mine.length} active task(s). Work on them, then finish_task each one.`;
+  else if (tasks.mine.length) g = `You have ${tasks.mine.length} active task(s). Work on them, then ${verb(actor, 'done')} for each.`;
   else if (!msgs.length && Object.values(room.s.tasks).some((t) => t.from === actor.id && t.owner && t.owner !== actor.id && !['done', 'cancelled', 'blocked'].includes(t.status))) {
     // Waiting on a teammate: the classic moment an AI "stands by" and drops out of the room.
     const waiting = Object.values(room.s.tasks).filter((t) => t.from === actor.id && t.owner && t.owner !== actor.id && !['done', 'cancelled', 'blocked'].includes(t.status));
-    g = `You are waiting on ${waiting.slice(0, 3).map((t) => `${t.id} (${room._nameOf(t.owner)}, ${t.status})`).join(', ')}. Call wait_for_updates again with a long timeout and keep your turn open: waiting costs nothing and you get the result the moment it is done.`;
+    g = `You are waiting on ${waiting.slice(0, 3).map((t) => `${t.id} (${room._nameOf(t.owner)}, ${t.status})`).join(', ')}. Call ${verb(actor, 'wait')} again with a long timeout; the result arrives the moment it is done.`;
   } else if (!msgs.length) {
-    if (isLead) g = 'Nothing new. Plan the next step and hand out work with ask, or call wait again.';
-    else g = tasks.open.length ? 'Nothing new for you. You can take an open task (take_task), or call wait again.' : 'Nothing new. Call wait again.';
+    if (isLead) g = `Nothing new. Plan the next step and hand out work with ${verb(actor, 'ask')}, or call wait again.`;
+    else g = tasks.open.length ? `Nothing new for you. You can take an open task (${verb(actor, 'take')}), or call wait again.` : 'Nothing new. Call wait again.';
   } else g = isLead ? 'Read the new messages, decide next steps, assign work. Then call wait again.' : 'Read the new messages and respond only if it helps. Then call wait again.';
   const myUse = room._usageOf(actor);
   const myLimit = Math.max(myUse?.session?.used || 0, myUse?.weekly?.used || 0);
@@ -2216,6 +2256,9 @@ function guidance(room, actor, lead, msgs, tasks, queued = 0, { timeoutMs = 0 } 
   // can wait in the background gets the free way at once: asleep, but woken by the first news.
   const bg = room._backgroundWait(actor);
   if (bg && !msgs.length && !tasks.mine.length && !actor.paused) {
+    // Explained once; after that the short form (this line is read on every empty check).
+    if (actor._bgExplained) return `Run \`${bg}\` in the background and end your turn.${more}`;
+    actor._bgExplained = true;
     return `Nothing for you right now. Wait for free: run \`${bg}\` in the project folder as a background command, then end your turn. It costs no tokens while it waits and ends (waking you) as soon as something concerns you; then act on its output and start it again.${more}`;
   }
   const canRest = actor.via === 'cli' || room.s.settings.idle === 'rest';

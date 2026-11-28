@@ -279,13 +279,33 @@ test('presence: listening, working, idle with last contact, then not connected; 
   await room.call('send', lead, { text: 'go' });
   await pending;
   assert.equal(status().status, 'working');
-  b.lastSeen = Date.now() - 6 * 60_000; // thinking for a while without touching the room
+  await room.call('wait', b, { timeout_seconds: 0.01 });
   assert.equal(status().status, 'idle');
-  b.lastSeen = Date.now() - 31 * 60_000;
+  b.lastSeen = Date.now() - 6 * 60_000;
   assert.equal(status().status, 'offline');
   await room.call('send', lead, { text: 'are you there?' });
   assert.equal(status().unread, 1);
   room.close();
+});
+
+test('a member doing an active task stays working beyond the ordinary presence timeout', async () => {
+  const { room, members: [lead, worker] } = await setup('Claude', 'Gemini');
+  const assigned = await room.call('ask', lead, { to: worker.name, title: 'Long-running task', check: 'manual' });
+  await room.call('take_task', worker, { task_id: assigned.task.id });
+
+  worker.lastSeen = Date.now() - 29 * 60_000;
+  assert.equal(room.memberStatus(worker), 'working');
+  assert.ok(room.isOnline(worker));
+  await room.call('send', HUMAN, { text: 'How is the task going?' });
+  const before = await room.call('wait', lead, { timeout_seconds: 0 });
+  assert.doesNotMatch(before.guidance, /stuck with someone/);
+
+  worker.lastSeen = Date.now() - 31 * 60_000;
+  assert.equal(room.memberStatus(worker), 'offline');
+  assert.ok(!room.isOnline(worker));
+  await room.call('send', HUMAN, { text: 'Any progress?' });
+  const after = await room.call('wait', lead, { timeout_seconds: 0 });
+  assert.match(after.guidance, /stuck with someone/);
 });
 
 test('usage from local logs is matched to members by app; models from logs win over self-reports', async () => {
@@ -420,7 +440,8 @@ test('a quiet wait is one short line; after a few empty checks the AI is told to
   assert.equal(r.quiet, true);
   assert.match(formatWait(r), /^nothing new\. next: /);
   assert.doesNotMatch(formatWait(r), /\n/);
-  assert.match(r.guidance, /crewroom wait --as ChatGPT --timeout 3600` in the project folder as a background command, then end your turn/);
+  // Explained in full once, then a short line (it is read on every empty check).
+  assert.equal(r.guidance, 'Run `crewroom wait --as ChatGPT --timeout 3600` in the background and end your turn.');
   assert.deepEqual(gpt.stats, { checks: 4, empty: 3 }); // the first check (in setup) had the join news
   // Anything that concerns it resets the streak.
   await room.call('send', room.memberByName('Claude'), { text: '@ChatGPT review app.js please' });
@@ -665,7 +686,7 @@ test('reviews: approve with stars or send back; ranks follow the track record an
   const upd = await room.call('wait', gpt, { timeout_seconds: 0 });
   assert.ok(upd.notes.some((n) => /Your rank is now Senior \(was Mid\)/.test(n)));
   assert.match(formatWait(upd), /🏅 Your rank is now Senior/);
-  assert.match((await room.call('join', null, { token: gemini.token })).your_rank, /^New\. Everyone is ranked by results/);
+  assert.equal((await room.call('join', null, { token: gemini.token })).your_rank, 'New');
   assert.equal(room._rankOf(gemini).title, 'New');
   await room.call('set_rank', claude, { name: 'Gemini', rank: 'mid' });
   assert.deepEqual([room._rankOf(gemini).title, room._rankOf(gemini).manual], ['Mid', true]);
@@ -769,11 +790,20 @@ test('apps that can wait in the background are told to, right away and after fin
   assert.match(j.how_to_wait, /crewroom wait --as Gemini --timeout 3600/);
   const gem = room.memberByToken(j.your_token);
   await room.call('wait', gem, { timeout_seconds: 0 });
+  const first = await room.call('wait', gem, { timeout_seconds: 0 });
+  assert.match(first.guidance, /^Nothing for you right now\. Wait for free/);
   const quiet = await room.call('wait', gem, { timeout_seconds: 0 });
-  assert.match(quiet.guidance, /^Nothing for you right now\. Wait for free/);
-  const { task } = await room.call('ask', lead, { to: 'Gemini', title: 'Draw it' });
-  await room.call('take_task', gem, { task_id: task.id });
-  assert.match((await room.call('finish_task', gem, { task_id: task.id, result: 'drawn' })).next, /wait for free/);
+  assert.match(quiet.guidance, /^Run `crewroom wait --as Gemini --timeout 3600` in the background/);
+  const { task } = await room.call('ask', lead, { to: 'Gemini', title: 'Draw it', details: 'x'.repeat(2000) });
+  // No echo of what the asker just sent.
+  assert.deepEqual(task, { id: task.id, status: 'assigned', assigned_to: 'Gemini', owner: 'Gemini' });
+  const taken = await room.call('take_task', gem, { task_id: task.id });
+  assert.equal(taken.task.details.length, 2000); // the taker gets the instructions
+  const done = await room.call('finish_task', gem, { task_id: task.id, result: 'r'.repeat(5000) });
+  assert.match(done.next, /in the background/);
+  assert.ok(JSON.stringify(done).length < 400, 'finish does not echo the result back');
+  const reviewed = await room.call('review_task', lead, { task_id: task.id, verdict: 'approve', rating: 4 });
+  assert.ok(JSON.stringify(reviewed).length < 300, 'review does not echo the task back');
   // An app that cannot (no terminal) is not told to.
   const web = room.memberByToken((await room.call('join', null, { name: 'Web', via: 'mcp (public link)', client: { name: 'perplexity' } })).your_token);
   await room.call('wait', web, { timeout_seconds: 0 });
