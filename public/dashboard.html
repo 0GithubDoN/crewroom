@@ -1250,7 +1250,9 @@ const rankTip = (r) => `${r.title}${r.manual ? ' (set by hand)' : ''} · ${r.don
 function memberCard(m) {
   const u = m.usage;
   const meters = u ? [
-    meter('Context', u.contextPct, u.contextWindow ? `${ktok(u.contextWindow)} token window` : ''),
+    typeof u.contextPct !== 'number' && u.contextTokens
+      ? `<div class="meter" title="Window size unknown for this model"><span>Context</span><span class="bar"></span><span class="val">${ktok(u.contextTokens)}</span></div>`
+      : meter('Context', u.contextPct, u.contextWindow ? `${ktok(u.contextWindow)} token window` : ''),
     meter('5-hour', u.session?.used, ''),
     meter('Weekly', u.weekly?.used, ''),
   ].join('') : '';

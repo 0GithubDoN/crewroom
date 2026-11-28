@@ -513,6 +513,7 @@ export class Room extends EventEmitter {
       source: logs ? (logs.via === 'statusline' ? 'Claude Code status line' : logs.source === 'codex' ? 'Codex logs' : 'Claude Code logs') : 'self-reported',
       contextPct: logs?.contextPct ?? rep?.contextPct,
       contextWindow: logs?.contextWindow,
+      contextTokens: logs?.contextTokens,
       tokensIn: logs?.tokensIn,
       tokensOut: logs?.tokensOut,
       costUsd: logs?.costUsd,

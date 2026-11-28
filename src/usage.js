@@ -180,8 +180,7 @@ export function parseClaudeTranscript(tail, sessionIdFromName) {
     }
   }
   const context = lastUsage ? (lastUsage.input_tokens || 0) + (lastUsage.cache_creation_input_tokens || 0) + (lastUsage.cache_read_input_tokens || 0) : undefined;
-  // Claude models have a 200k window unless running with the 1M context option.
-  const window = context > 200_000 || /\[1m\]|1m/i.test(model || '') ? 1_000_000 : 200_000;
+  const window = claudeWindow(model, context);
   return {
     source: 'claude-code',
     sessionId,
@@ -189,10 +188,23 @@ export function parseClaudeTranscript(tail, sessionIdFromName) {
     model,
     tokensIn: tokensIn || undefined,
     tokensOut: tokensOut || undefined,
-    contextPct: context !== undefined ? pct((context / window) * 100) : undefined,
+    // Without a known window, show tokens used, never a guessed "% full".
+    contextPct: context !== undefined && window ? pct((context / window) * 100) : undefined,
     contextWindow: window,
+    contextTokens: context,
     updatedAt: epochMs(ts),
   };
+}
+
+/**
+ * Context window of a Claude model as written in its transcript. Only older families are known to be
+ * 200k; newer ones can be larger (1M), so they stay unknown unless the turn itself proves > 200k.
+ * The status line, when present, overrides this with Claude Code's own number.
+ */
+export function claudeWindow(model = '', used = 0) {
+  if (/\[1m\]/i.test(model) || used > 200_000) return 1_000_000;
+  if (/^claude-(3|instant|(opus|sonnet|haiku)-4(-[015])?(-\d{8})?$)/i.test(model)) return 200_000;
+  return undefined;
 }
 
 /** Map a Claude Code status line payload (stdin JSON) to our shape. */
