@@ -15,7 +15,8 @@
   ],
   "scripts": {
     "test": "node --test --test-concurrency=1",
-    "start": "node bin/crewroom.js start"
+    "start": "node bin/crewroom.js start",
+    "shots": "node scripts/shots.js"
   },
   "engines": {
     "node": ">=20"

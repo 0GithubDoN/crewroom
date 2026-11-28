@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Crewroom</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect x='4' y='4' width='88' height='88' rx='15' fill='%23111B30'/%3E%3Cpath fill='%23F7F3E9' d='M42 21h18a7.5 7.5 0 0 1 0 15H43a6 6 0 0 0-6 6v12a6 6 0 0 0 6 6h17a7.5 7.5 0 0 1 0 15H42a20 20 0 0 1-20-20V41a20 20 0 0 1 20-20Z'/%3E%3Crect x='61' y='39' width='12' height='18' rx='6' fill='%233B82F6'/%3E%3C/svg%3E">
+<link rel="icon" id="faviconLink" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect x='4' y='4' width='88' height='88' rx='15' fill='%23111B30'/%3E%3Cpath fill='%23F7F3E9' d='M42 21h18a7.5 7.5 0 0 1 0 15H43a6 6 0 0 0-6 6v12a6 6 0 0 0 6 6h17a7.5 7.5 0 0 1 0 15H42a20 20 0 0 1-20-20V41a20 20 0 0 1 20-20Z'/%3E%3Crect x='61' y='39' width='12' height='18' rx='6' fill='%233B82F6'/%3E%3C/svg%3E">
 <script>
 (() => {
   try {
     const t = localStorage.getItem('crewroom-theme');
     if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    const l = localStorage.getItem('crewroom-layout');
+    if (l === 'auto' || l === 'stacked' || l === 'side') document.documentElement.dataset.layout = l;
   } catch {}
 })();
 </script>
@@ -257,26 +259,37 @@
     flex: 1; min-width: 0; min-height: 0;
     display: flex; flex-direction: column;
   }
-  /* Wide screens (>=1600px): Table (bounded ~460px + Recent team talk) and Briefing sit side-by-side! */
+  /* Wide screens (>=1600px in auto/side) or forced Side-by-side (>=901px): Table + Recent team talk side-by-side with Briefing!
+     All rules inside use the .workspace prefix so they beat base rules later in this file. */
   @media (min-width: 1600px) {
-    .workspace { flex-direction: row; }
-    .table-zone {
+    :root:not([data-layout="stacked"]) .workspace { flex-direction: row; }
+    :root:not([data-layout="stacked"]) .workspace .table-zone {
       flex: 0 0 48% !important; max-height: none !important; height: 100%;
       border-bottom: 0 !important; border-right: 1px solid var(--border);
-      /* Top-aligned: centering left a big empty band above the table on tall, maximized windows. */
       flex-direction: column; justify-content: flex-start; gap: 18px;
       padding: 28px 26px 20px; overflow-y: auto;
     }
-    /* ".workspace" prefix: these must beat the base rules that come later in this file. */
-    .workspace .table-zone { justify-content: flex-start; }
-    .table-stage { height: auto; max-width: 960px; }
-    .workspace .table-stage { height: auto; max-height: none; }
-    .workspace .table-surface {
-      /* Grows with the window height instead of staying small on tall screens. */
+    :root:not([data-layout="stacked"]) .workspace .table-stage { height: auto; max-width: 960px; max-height: none; }
+    :root:not([data-layout="stacked"]) .workspace .table-surface {
       height: auto; aspect-ratio: 16 / 9; min-height: 186px; max-height: clamp(278px, 34vh, 420px);
     }
-    .recent-talk { display: flex !important; }
-    .briefing { flex: 1; min-width: 0; height: 100%; }
+    :root:not([data-layout="stacked"]) .workspace .recent-talk { display: flex !important; }
+    :root:not([data-layout="stacked"]) .workspace .briefing { flex: 1; min-width: 0; height: 100%; }
+  }
+  @media (min-width: 901px) {
+    :root[data-layout="side"] .workspace { flex-direction: row; }
+    :root[data-layout="side"] .workspace .table-zone {
+      flex: 0 0 48% !important; max-height: none !important; height: 100%;
+      border-bottom: 0 !important; border-right: 1px solid var(--border);
+      flex-direction: column; justify-content: flex-start; gap: 18px;
+      padding: 24px 20px 18px; overflow-y: auto;
+    }
+    :root[data-layout="side"] .workspace .table-stage { height: auto; max-width: 960px; max-height: none; }
+    :root[data-layout="side"] .workspace .table-surface {
+      height: auto; aspect-ratio: 16 / 9; min-height: 186px; max-height: clamp(240px, 34vh, 420px);
+    }
+    :root[data-layout="side"] .workspace .recent-talk { display: flex !important; }
+    :root[data-layout="side"] .workspace .briefing { flex: 1; min-width: 0; height: 100%; }
   }
 
   /* ---------------- 1. THE CREW TABLE ---------------- */
@@ -921,6 +934,13 @@
     width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--floor);
   }
   dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .dlg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .dlg-head h2 { margin: 0; }
+  .build-chip {
+    margin-left: auto; font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 2px 8px; border-radius: var(--r-pill);
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3);
+  }
   .copyrow { display: flex; gap: 6px; }
   .copyrow input { flex: 1; }
   .steps { padding-left: 18px; color: var(--text-2); }
@@ -1309,7 +1329,14 @@
 </form></dialog>
 
 <dialog id="settingsDlg"><form method="dialog">
-  <h2>Room settings</h2>
+  <div class="dlg-head"><h2>Room settings</h2><span class="build-chip" id="buildChip" style="display:none"></span></div>
+  <label for="setLayout">Dashboard layout (this browser)</label>
+  <select id="setLayout">
+    <option value="auto">Auto (side-by-side on wide screens ≥ 1600px)</option>
+    <option value="stacked">Stacked (table on top, briefing below)</option>
+    <option value="side">Side-by-side (table left, briefing right)</option>
+  </select>
+  <label class="check"><input type="checkbox" id="setChime"> Play a soft chime when an approval or question needs you (this browser)</label>
   <label for="setCommands">Commands on your computer, asked by AIs without a terminal (e.g. ChatGPT running “npm test”)</label>
   <select id="setCommands">
     <option value="ask">Ask me every time (recommended)</option>
@@ -1522,11 +1549,89 @@ async function post(path, body, { silent = false } = {}) {
 const act = (action, body, opts) => post(`${base}/api/${action}`, body, opts);
 
 let eventSource = null;
+let currentBuild = null;
+async function checkBuild(fromReconnect = false) {
+  try {
+    const r = await fetch('/health', { cache: 'no-store' });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (!data?.build) return;
+    const shortBuild = String(data.build).slice(0, 8);
+    const chip = $('buildChip');
+    if (chip) {
+      chip.textContent = `v${data.version || state?.version || ''} · ${shortBuild}`;
+      chip.title = `Version ${data.version || ''} · build ${data.build}`;
+      chip.style.display = '';
+    }
+    if (fromReconnect && currentBuild && currentBuild !== data.build) {
+      toast(`Updated to build ${shortBuild}`);
+    }
+    currentBuild = data.build;
+  } catch {}
+}
+
+const FAVICON_BASE = $('faviconLink')?.getAttribute('href') || '';
+const FAVICON_ALERT = FAVICON_BASE.replace('%3C/svg%3E', "%3Ccircle cx='78' cy='18' r='14' fill='%23EF4444' stroke='%23111B30' stroke-width='5'/%3E%3C/svg%3E");
+let lastNeedsAlert = false;
+let lastNeedsIds = null;
+const isChimeOn = () => { try { return localStorage.getItem('crewroom-chime') === '1'; } catch { return false; } };
+function playSoftChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    [[587.33, 0], [880, 0.11]].forEach(([freq, delay]) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + delay);
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.055, now + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.3);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 600);
+  } catch {}
+}
+function syncNeedsAlert(s, pendingCmds) {
+  const meLower = myName().toLowerCase();
+  const questionTasks = (s.tasks || []).filter((t) =>
+    !['done', 'cancelled'].includes(t.status) && t.kind === 'question'
+    && (!t.assigned_to || ['human', 'you', meLower].includes(String(t.assigned_to).toLowerCase()))
+  );
+  const lastHumanSeq = messages.reduce((max, m) => (m.fromId === 'human' && !m.deleted ? Math.max(max, m.seq) : max), 0);
+  const directQs = messages.filter((m) =>
+    !m.deleted && !m.team && m.seq > lastHumanSeq && m.fromId !== 'human' && m.toId === 'human' && /\?/.test(m.text || '')
+  );
+  const ids = [
+    ...pendingCmds.map((c) => `c:${c.id}`),
+    ...questionTasks.map((t) => `t:${t.id}`),
+    ...directQs.slice(-1).map((m) => `m:${m.seq}`),
+  ];
+  const needs = ids.length > 0;
+  document.title = `${needs ? '(!) ' : ''}${s.name} · Crewroom`;
+  if (needs !== lastNeedsAlert) {
+    lastNeedsAlert = needs;
+    const link = $('faviconLink');
+    if (link && FAVICON_BASE) link.href = needs ? FAVICON_ALERT : FAVICON_BASE;
+  }
+  const newItem = lastNeedsIds !== null && ids.some((id) => !lastNeedsIds.has(id));
+  lastNeedsIds = new Set(ids);
+  if (newItem && isChimeOn()) playSoftChime();
+}
+
 function connect() {
   eventSource?.close();
   const es = new EventSource(`${base}/events?key=${encodeURIComponent(KEY)}`);
   eventSource = es;
-  es.onopen = () => { $('connPill').innerHTML = '<span class="dot on"></span>live'; };
+  es.onopen = () => {
+    $('connPill').innerHTML = '<span class="dot on"></span>live';
+    checkBuild(true);
+  };
   es.onerror = () => { $('connPill').innerHTML = '<span class="dot away"></span>reconnecting'; };
   es.onmessage = (e) => {
     const data = JSON.parse(e.data);
@@ -2183,6 +2288,7 @@ function render() {
 
   // Calm centered NEEDS YOU tray above composer
   const pendingCmds = s.commands.filter((c) => c.status === 'pending');
+  syncNeedsAlert(s, pendingCmds);
   const pendingKey = pendingCmds.map((c) => c.id).join(',');
   if (render._lastPending !== undefined && render._lastPending !== pendingKey && filter !== 'all') renderFeed(false);
   render._lastPending = pendingKey;
@@ -2479,13 +2585,25 @@ $('freshCopy').onclick = async () => {
 };
 $('settingsBtn').onclick = () => {
   const st = state.settings;
+  let savedLayout = 'auto';
+  try { savedLayout = localStorage.getItem('crewroom-layout') || 'auto'; } catch {}
+  $('setLayout').value = ['auto', 'stacked', 'side'].includes(savedLayout) ? savedLayout : 'auto';
+  $('setChime').checked = isChimeOn();
   $('setCommands').value = st.commands; $('setAway').value = st.leadAwayMinutes; $('setUsage').checked = st.readUsage !== false;
   $('setIdle').value = st.idle || 'listen';
   $('setName').value = st.humanName || ''; $('setRules').value = st.rules || ''; $('setKnowledge').value = (st.knowledge || []).join(', ');
+  checkBuild(false);
   $('settingsDlg').showModal();
 };
 $('settingsDlg').addEventListener('close', () => {
   if ($('settingsDlg').returnValue !== 'ok') return;
+  const layout = $('setLayout').value;
+  document.documentElement.dataset.layout = layout;
+  try {
+    localStorage.setItem('crewroom-layout', layout);
+    localStorage.setItem('crewroom-chime', $('setChime').checked ? '1' : '0');
+  } catch {}
+  redrawActiveArc();
   act('update_settings', {
     commands: $('setCommands').value, leadAwayMinutes: Number($('setAway').value), readUsage: $('setUsage').checked,
     humanName: $('setName').value.trim(), idle: $('setIdle').value, rules: $('setRules').value, knowledge: $('setKnowledge').value.split(',').map((x) => x.trim()).filter(Boolean),
