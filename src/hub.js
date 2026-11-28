@@ -54,7 +54,10 @@ export class Hub {
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new RoomError(`Folder not found: ${root}`, 404);
     let room = [...this.rooms.values()].find((r) => r.projectRoot === root);
     if (!room) {
-      room = new Room({ projectRoot: root, name });
+      room = new Room({
+        projectRoot: root, name,
+        isPublic: () => !!this.tunnel.url || this.tunnel.state === 'starting' || !LOCAL_HOSTS.has(this.host.toLowerCase()),
+      });
       room.agents = new AgentRunner(room, { log: (m) => this.log(m) });
       room.agents.startAll();
       this.rooms.set(room.code, room);

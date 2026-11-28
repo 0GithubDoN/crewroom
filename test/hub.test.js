@@ -109,6 +109,25 @@ test('dashboard can reassign tasks and member tokens cannot', async () => {
   assert.equal(assigned.status, 'assigned');
 });
 
+test('public hub rooms always ask, even for approved toolbox commands', async (t) => {
+  const publicHub = new Hub({ home: tmp('crewroom-public-'), port: 0, publicUrl: 'https://room.example.invalid', quiet: true });
+  const publicRoom = publicHub.openRoom(tmp('crewroom-public-project-'));
+  t.after(() => publicHub.closeRoom(publicRoom.code));
+  assert.equal(publicRoom.snapshot().settings.autoApproveToolbox, false);
+  const { your_token } = await publicRoom.call('join', null, { name: 'Public peer' });
+  const member = publicRoom.memberByToken(your_token);
+  await publicRoom.call('toolbox', HUMAN, { action: 'add', name: 'check', command: 'echo toolbox' });
+  const pending = await publicRoom.call('run_command', member, { command: 'echo toolbox', wait_seconds: 0 });
+  assert.equal(pending.status, 'pending');
+  await publicRoom.call('approve_command', HUMAN, { command_id: pending.id, approve: false });
+  // Opting in does not apply while the room is public: a public member could edit what the command runs.
+  await publicRoom.call('update_settings', HUMAN, { autoApproveToolbox: true });
+  assert.equal(publicRoom.snapshot().settings.autoApproveToolbox, false);
+  const still = await publicRoom.call('run_command', member, { command: 'echo toolbox', wait_seconds: 0 });
+  assert.equal(still.status, 'pending');
+  await publicRoom.call('approve_command', HUMAN, { command_id: still.id, approve: false });
+});
+
 test('MCP team messages appear in dashboard history and full text is available by sequence', async (t) => {
   const sender = await mcpClient(`${hub.localBase}/mcp`);
   const receiver = await mcpClient(`${hub.localBase}/mcp`);

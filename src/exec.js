@@ -2,6 +2,10 @@
 // and reading git changes so remote members can review work.
 
 import { spawn, execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, readlink } from 'node:fs/promises';
+import path from 'node:path';
 
 const MAX_OUTPUT = 60_000;
 
@@ -34,6 +38,29 @@ function git(args, cwd) {
   return new Promise((resolve) => {
     execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr) }));
   });
+}
+
+export async function checkCoverage(cwd, files) {
+  const paths = [...new Set(files)].sort();
+  const fingerprint = createHash('sha256');
+  for (const file of paths) {
+    const abs = path.join(cwd, file);
+    let state;
+    try {
+      const info = await lstat(abs);
+      if (info.isSymbolicLink()) state = ['symlink', await readlink(abs)];
+      else if (info.isFile()) {
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(abs)) hash.update(chunk);
+        state = ['file', hash.digest('hex')];
+      } else state = ['non-file'];
+    } catch (err) {
+      state = [err.code === 'ENOENT' ? 'missing' : 'unreadable'];
+    }
+    fingerprint.update(JSON.stringify([file, state]) + '\n');
+  }
+  const head = await git(['rev-parse', '--verify', 'HEAD'], cwd);
+  return { head: head.ok ? head.stdout.trim() : undefined, fileHash: fingerprint.digest('hex').slice(0, 12), fileCount: paths.length };
 }
 
 export async function gitChanges(cwd, file) {

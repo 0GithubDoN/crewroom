@@ -1343,6 +1343,7 @@
     <option value="auto">Allow without asking</option>
     <option value="off">Never allow</option>
   </select>
+  <label class="check"><input type="checkbox" id="setAutoApproveToolbox"><span>Run approved toolbox commands without asking<span class="faint" style="display:block;font-size:11.5px;margin-top:2px">Only commands you already approved; never with a public link</span></span></label>
   <label for="setAway">Treat the lead as away after this many quiet minutes</label>
   <input type="number" id="setAway" min="1" max="240">
   <label for="setIdle">When an AI has nothing to do</label>
@@ -1977,9 +1978,15 @@ function renderTalkSheet() {
 const searchQ = () => ($('chatSearch')?.value || '').trim().toLowerCase();
 function isPendingApprovalNotice(m) {
   if (m.kind !== 'system') return false;
-  const match = String(m.text || '').match(/wants to run `[\s\S]*` \((C\d+)\)\. Approve or deny it on the dashboard\./);
-  if (!match) return false;
-  return (state?.commands || []).some((c) => c.id === match[1] && c.status === 'pending');
+  let cmdId = m.commandId || m.meta?.commandId || null;
+  if (cmdId) {
+    if (m.meta?.kind && m.meta.kind !== 'command_request') return false;
+  } else {
+    const match = String(m.text || '').match(/wants to run `[\s\S]*` \((C\d+)\)\. Approve or deny it on the dashboard\./);
+    if (!match) return false;
+    cmdId = match[1];
+  }
+  return (state?.commands || []).some((c) => c.id === cmdId && c.status === 'pending');
 }
 function matchesFilter(m) {
   if (m.team) return false;
@@ -2589,7 +2596,7 @@ $('settingsBtn').onclick = () => {
   try { savedLayout = localStorage.getItem('crewroom-layout') || 'auto'; } catch {}
   $('setLayout').value = ['auto', 'stacked', 'side'].includes(savedLayout) ? savedLayout : 'auto';
   $('setChime').checked = isChimeOn();
-  $('setCommands').value = st.commands; $('setAway').value = st.leadAwayMinutes; $('setUsage').checked = st.readUsage !== false;
+  $('setCommands').value = st.commands; $('setAutoApproveToolbox').checked = !!st.autoApproveToolbox; $('setAway').value = st.leadAwayMinutes; $('setUsage').checked = st.readUsage !== false;
   $('setIdle').value = st.idle || 'listen';
   $('setName').value = st.humanName || ''; $('setRules').value = st.rules || ''; $('setKnowledge').value = (st.knowledge || []).join(', ');
   checkBuild(false);
@@ -2605,7 +2612,7 @@ $('settingsDlg').addEventListener('close', () => {
   } catch {}
   redrawActiveArc();
   act('update_settings', {
-    commands: $('setCommands').value, leadAwayMinutes: Number($('setAway').value), readUsage: $('setUsage').checked,
+    commands: $('setCommands').value, autoApproveToolbox: $('setAutoApproveToolbox').checked, leadAwayMinutes: Number($('setAway').value), readUsage: $('setUsage').checked,
     humanName: $('setName').value.trim(), idle: $('setIdle').value, rules: $('setRules').value, knowledge: $('setKnowledge').value.split(',').map((x) => x.trim()).filter(Boolean),
   });
 });

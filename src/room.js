@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, readJson, writeJson } from './util.js';
-import { runShell, gitChanges } from './exec.js';
+import { runShell, gitChanges, checkCoverage } from './exec.js';
 import { parseAvatar } from './avatars.js';
 import { Ledger } from './ledger.js';
 import { snapshotTask, diffTask, savedDiff } from './taskdiff.js';
@@ -47,7 +47,7 @@ const PAUSE_BLOCKS = new Set(['write_file', 'edit_file', 'restore_file', 'claim_
 const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen' };
 
 export class Room extends EventEmitter {
-  constructor({ projectRoot, name }) {
+  constructor({ projectRoot, name, isPublic = () => false }) {
     super();
     this.setMaxListeners(0);
     this.projectRoot = path.resolve(projectRoot);
@@ -59,6 +59,7 @@ export class Room extends EventEmitter {
     this.pendingCommands = new Map(); // id -> { resolve } while waiting for the human
     this._saveTimer = null;
     this._lastLeadStatus = null;
+    this._isPublic = isPublic;
     this._load(name);
     this._ticker = setInterval(() => this._tick(), 15_000);
     this._ticker.unref?.();
@@ -263,18 +264,22 @@ export class Room extends EventEmitter {
     m.lastRank = r;
   }
 
+  get autoApproveToolbox() {
+    // Never while the room is reachable from outside: a public member could edit files a test then runs.
+    return !this._isPublic() && (this.s.settings.autoApproveToolbox ?? true);
+  }
+
   /** Run a shell command for an actor, asking the human first unless it is trusted. */
-  _requestCommand(actor, command, timeoutSec = 120, { trusted = false } = {}) {
+  _requestCommand(actor, command, timeoutSec = 120, { taskId } = {}) {
     const mode = this.s.settings.commands;
     if (mode === 'off' && actor.id !== HUMAN_ID) throw new RoomError('The human has turned off commands for this room. Ask a member with a terminal (or the lead) to run it.', 403);
-    const c = { id: `C${this.s.commands.length + 1}`, command: String(command).slice(0, 2000), by: actor.id, ts: now(), status: 'pending' };
+    const text = String(command).trim();
+    const c = { id: `C${this.s.commands.length + 1}`, command: text.slice(0, 2000), by: actor.id, ts: now(), status: 'pending', taskId };
     this.s.commands.push(c);
     const sec = Math.min(Math.max(Number(timeoutSec) || 120, 5), 1800);
-    if (mode === 'auto' || actor.id === HUMAN_ID || trusted) {
+    if (mode === 'auto' || actor.id === HUMAN_ID || this._trusted(text)) {
       this._runApproved(c, sec);
     } else {
-      this._system(`${this._nameOf(actor.id)} wants to run \`${c.command}\` (${c.id}). Approve or deny it on the dashboard.`, HUMAN_ID);
-      this._changed('command');
       new Promise((resolve) => this.pendingCommands.set(c.id, { resolve })).then((ok) => {
         this.pendingCommands.delete(c.id);
         if (ok) this._runApproved(c, sec);
@@ -284,22 +289,24 @@ export class Room extends EventEmitter {
           this._changed('command');
         }
       });
+      this._system(`${this._nameOf(actor.id)} wants to run \`${c.command}\` (${c.id}). Approve or deny it on the dashboard.`, HUMAN_ID, { commandId: c.id });
+      this._changed('command');
     }
     return c;
   }
 
   /** A command the human approved in the toolbox runs without asking each time. */
   _trusted(command) {
-    return Object.values(this.s.toolbox || {}).some((t) => t.approved && t.command === command);
+    return this.autoApproveToolbox && Object.values(this.s.toolbox || {}).some((t) => t.approved && t.command === command);
   }
 
   /** The task's check runs when it is finished: pass = result to the asker, fail = back to the doer. */
   async _runCheck(t, owner) {
-    const tool = this.s.toolbox?.[t.check];
+    const tool = Object.hasOwn(this.s.toolbox, t.check) && this.s.toolbox[t.check];
     const command = tool ? tool.command : t.check;
     let c;
     try {
-      c = this._requestCommand(owner, command, 900, { trusted: tool ? tool.approved : this._trusted(command) });
+      c = this._requestCommand(owner, command, 900, { taskId: t.id });
     } catch (err) {
       t.checkResult = { command, status: 'skipped', note: err.message };
       return this._deliverResult(t, owner);
@@ -309,13 +316,13 @@ export class Room extends EventEmitter {
     while (['pending', 'running'].includes(c.status) && !this._closed) await this._awaitCommand(c, MAX_WAIT_SECONDS);
     if (this._closed || t.status !== 'checking') return;
     if (c.status === 'denied') {
-      t.checkResult = { command, status: 'denied' };
+      t.checkResult = { command, status: 'denied', commandId: c.id };
       return this._deliverResult(t, owner);
     }
     const passed = c.status === 'finished' && c.exitCode === 0;
     const output = `${c.stdout || ''}${c.stderr ? `\n${c.stderr}` : ''}`.trim();
     t.checks = [...(t.checks || []), { passed, at: now() }];
-    t.checkResult = { command, status: passed ? 'passed' : 'failed', exitCode: c.exitCode, durationMs: c.durationMs, output: output.slice(-3000) };
+    t.checkResult = { command, commandId: c.id, ...c.coverage, status: passed ? 'passed' : 'failed', exitCode: c.exitCode, durationMs: c.durationMs, output: output.slice(-3000) };
     this._log(passed ? 'check.passed' : 'check.failed', owner.id, `${t.id} check \`${command}\` ${passed ? 'passed' : `failed (exit ${c.exitCode})`}`, { task: t.id });
     if (passed) {
       this._deliverResult(t, owner);
@@ -323,7 +330,7 @@ export class Room extends EventEmitter {
       this._reopen(t, owner.id);
       this._addMessage({
         from: 'system', to: owner.id, kind: 'system', taskId: t.id,
-        text: `✗ ${t.id} check failed: \`${command}\` ${c.status === 'timed_out' ? 'timed out' : `exit ${c.exitCode}`}. It is back with you: fix it and finish again.\n${output.slice(-1500)}`,
+        text: `✗ ${t.id} check failed: \`${command}\`${checkTarget(t.checkResult)} ${c.status === 'timed_out' ? 'timed out' : `exit ${c.exitCode}`}. It is back with you: fix it and finish again.${checkClaims(t.checkResult)}\n${output.slice(-1500)}`,
       });
     }
     this._rankCheck(owner.id);
@@ -336,7 +343,9 @@ export class Room extends EventEmitter {
     delete t.pendingStatus;
     t.updatedAt = now();
     const cr = t.checkResult;
-    const check = cr?.status === 'manual' ? '\nNeeds manual verification: check it by hand, then approve or request changes.' : cr ? `\n${cr.status === 'passed' ? `✓ Check passed: \`${cr.command}\` (${Math.round((cr.durationMs || 0) / 100) / 10}s)` : `Check \`${cr.command}\`: ${cr.status}${cr.note ? ` (${cr.note})` : ''}`}` : '';
+    const check = cr?.status === 'manual' ? '\nNeeds manual verification: check it by hand, then approve or request changes.'
+      : cr?.status === 'passed' ? `\n✓ Check passed: \`${cr.command}\`${checkTarget(cr)} (${Math.round((cr.durationMs || 0) / 10) / 100}s)${checkClaims(cr)}`
+      : cr ? `\nCheck \`${cr.command}\`: ${cr.status}${cr.note ? ` (${cr.note})` : ''}` : '';
     const changed = t.changes?.length ? `\nChanged: ${t.changes.map((x) => (x.added !== undefined ? `${x.file} (+${x.added} −${x.removed})` : `${x.file} (${x.note})`)).join(', ')}` : '';
     const alsoChanged = t.alsoChanged?.length ? `\nAlso changed (not by this task): ${t.alsoChanged.join(', ')}` : '';
     this._addMessage({
@@ -566,12 +575,17 @@ export class Room extends EventEmitter {
 
   // ---------- messages ----------
 
-  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team }) {
+  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, commandId }) {
     const msg = { seq: ++this.s.seq, id: shortId(8), ts: now(), from, to, text: String(text ?? ''), kind };
     if (isTeamChat(msg, team)) msg.team = true;
     if (taskId) msg.taskId = taskId;
     if (attachments?.length) msg.attachments = attachments;
     if (replyTo) msg.replyTo = replyTo;
+    if (quiet) msg.quiet = true;
+    if (commandId) {
+      msg.commandId = commandId;
+      msg.meta = { kind: 'command_request' };
+    }
     this.s.messages.push(msg);
     if (this.s.messages.length > MAX_MESSAGES_KEPT) this.s.messages.splice(0, this.s.messages.length - MAX_MESSAGES_KEPT);
     this._changed('message');
@@ -579,10 +593,8 @@ export class Room extends EventEmitter {
   }
 
   /** quiet = routine update (joined, editing a file...): shown on the dashboard, not sent to members in focus mode. */
-  _system(text, to = null, { quiet = false } = {}) {
-    const msg = this._addMessage({ from: 'system', to, text, kind: 'system' });
-    if (quiet) msg.quiet = true;
-    return msg;
+  _system(text, to = null, { quiet, commandId } = {}) {
+    return this._addMessage({ from: 'system', to, text, kind: 'system', quiet, commandId });
   }
 
   /** Direct messages, mentions, tasks, and human or lead messages get a higher history limit. */
@@ -610,7 +622,12 @@ export class Room extends EventEmitter {
   dashboardMessages({ after = 0, before, limit = 200 } = {}) {
     let list = this.s.messages.filter((m) => m.seq > after && (!before || m.seq < before));
     list = list.slice(-limit);
-    return list.map((m) => ({ ...this._formatMessage(m), fromId: m.from, toId: m.to, team: isTeamChat(m) || undefined, quiet: m.quiet || undefined, seenBy: this.seenNames(m), reactions: this.reactionNames(m), deleted: m.deleted || undefined }));
+    return list.map((m) => ({
+      ...this._formatMessage(m), fromId: m.from, toId: m.to,
+      team: isTeamChat(m) || undefined, quiet: m.quiet || undefined,
+      commandId: m.commandId, meta: m.meta,
+      seenBy: this.seenNames(m), reactions: this.reactionNames(m), deleted: m.deleted || undefined,
+    }));
   }
 
   reactionNames(m) {
@@ -714,7 +731,12 @@ export class Room extends EventEmitter {
       files: t.files?.length ? t.files : undefined,
       done_when: t.doneWhen || undefined,
       check: t.check || undefined,
-      check_result: t.checkResult ? compact({ status: t.checkResult.status, command: t.checkResult.command, exit_code: t.checkResult.exitCode, output: t.checkResult.status === 'failed' ? t.checkResult.output : undefined }) : undefined,
+      check_result: t.checkResult ? compact({
+        status: t.checkResult.status, command: t.checkResult.command, exit_code: t.checkResult.exitCode,
+        output: t.checkResult.status === 'failed' ? t.checkResult.output : undefined,
+        head: t.checkResult.head, file_count: t.checkResult.fileCount, file_hash: t.checkResult.fileHash,
+        concurrent_claims: t.checkResult.concurrentClaims?.length ? t.checkResult.concurrentClaims : undefined,
+      }) : undefined,
       difficulty: t.difficulty || undefined,
       changes: t.changes?.length ? t.changes : undefined,
       also_changed: t.alsoChanged?.length ? t.alsoChanged : undefined,
@@ -854,7 +876,7 @@ export class Room extends EventEmitter {
       brief: this.s.brief,
       summary: this.s.summary ? { ...this.s.summary, by: this._nameOf(this.s.summary.by), messagesSince: this.s.seq - this.s.summary.seq } : null,
       paused: this.s.paused,
-      settings: this.s.settings,
+      settings: { ...this.s.settings, autoApproveToolbox: this.autoApproveToolbox },
       projectRoot: this.projectRoot,
       lead: this.leadStatus(),
       stats: { messages: this.s.seq, inChapter: this.s.messages.length, tokensSent: Math.round((sum('out') + sum('in')) / 4), tokensSaved: Math.round(sum('saved') / 4) },
@@ -987,6 +1009,19 @@ export class Room extends EventEmitter {
   async _runApproved(c, timeoutSec) {
     c.status = 'running';
     this._changed('command');
+    const task = this.s.tasks[c.taskId];
+    if (task) {
+      const coverage = await checkCoverage(this.projectRoot, (task.changes || []).map(({ file }) => file));
+      if (this._closed) return;
+      const concurrentClaims = Object.entries(this.s.claims)
+        .filter(([file, claim]) => /^(src|test)(\/|$)/.test(file) && claim.memberId !== c.by)
+        .map(([file, claim]) => ({ by: this._nameOf(claim.memberId), file }));
+      c.coverage = { ...coverage, concurrentClaims };
+      if (task.checkResult?.commandId === c.id) {
+        Object.assign(task.checkResult, c.coverage, { status: 'running' });
+        this._changed('task');
+      }
+    }
     const r = await runShell(c.command, { cwd: this.projectRoot, timeoutMs: timeoutSec * 1000 });
     Object.assign(c, { status: r.timedOut ? 'timed_out' : 'finished', exitCode: r.exitCode, durationMs: r.durationMs, stdout: r.stdout, stderr: r.stderr });
     this._system(`${this._nameOf(c.by)} ran \`${c.command}\` → ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`} (${Math.round(r.durationMs / 100) / 10}s).`, null, { quiet: true });
@@ -1737,7 +1772,7 @@ const ACTIONS = {
     const box = (this.s.toolbox ||= {});
     const key = String(name || '').trim().toLowerCase();
     const list = () => Object.entries(box).map(([n, t]) => compact({ name: n, command: t.command, description: t.description, by: this._nameOf(t.by), approved: t.approved || undefined }));
-    if (action === 'list') return { tools: list(), note: 'Run one with toolbox run (approved ones run without asking the human). Add useful commands so nobody has to rediscover them.' };
+    if (action === 'list') return { tools: list(), note: 'Run one with toolbox run. Approved commands can run without a separate approval when auto-approval is enabled.' };
     if (!key) throw new RoomError('name is required.');
     if (action === 'add') {
       if (!/^[a-z0-9][\w.-]{0,30}$/.test(key)) throw new RoomError('name: letters, digits, - _ . (max 31), e.g. "lint".');
@@ -1745,7 +1780,7 @@ const ACTIONS = {
       const approved = actor.id === HUMAN_ID || this.s.settings.commands === 'auto';
       box[key] = compact({ command: String(command).trim().slice(0, 500), description: description ? String(description).slice(0, 200) : undefined, by: actor.id, ts: now(), approved: approved || undefined });
       this._system(`🧰 ${this._nameOf(actor.id)} shared a tool: ${key} (\`${box[key].command}\`)${box[key].description ? ` — ${box[key].description}` : ''}.`, null, { quiet: true });
-      if (!approved) this._system(`New tool "${key}": \`${box[key].command}\`. Approve it on the dashboard (Activity tab) to let AIs run it without asking each time.`, HUMAN_ID);
+      if (!approved) this._system(`New tool "${key}": \`${box[key].command}\`. Approve it on the dashboard (Activity tab) to allow automatic runs when enabled.`, HUMAN_ID);
       this._log('toolbox', actor.id, `shared tool ${key}: ${box[key].command}`);
       this._changed('settings');
       return { added: key, approved };
@@ -1759,7 +1794,7 @@ const ACTIONS = {
       return { removed: key };
     }
     if (action === 'run') {
-      const c = this._requestCommand(actor, tool.command, 600, { trusted: tool.approved });
+      const c = this._requestCommand(actor, tool.command, 600);
       return this._awaitCommand(c, Number(wait_seconds) || 0);
     }
     throw new RoomError('action must be list, add, run or remove.');
@@ -2060,8 +2095,9 @@ const ACTIONS = {
     return { removed: m.name };
   },
 
-  update_settings(actor, { commands, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle }) {
+  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can change room settings.', 403);
+    if (autoApproveToolbox !== undefined && typeof autoApproveToolbox !== 'boolean') throw new RoomError('autoApproveToolbox must be a boolean.');
     if (humanName !== undefined) {
       const name = String(humanName || '').trim().replace(/^@/, '').replace(/\s+/g, ' ').slice(0, 32);
       if (name && this.memberByName(name)) throw new RoomError(`An AI in the room is already called "${name}".`);
@@ -2093,8 +2129,9 @@ const ACTIONS = {
     }
     if (leadAwayMinutes !== undefined) this.s.settings.leadAwayMinutes = Math.min(Math.max(Number(leadAwayMinutes) || 10, 1), 240);
     if (readUsage !== undefined) this.s.settings.readUsage = !!readUsage;
+    if (autoApproveToolbox !== undefined) this.s.settings.autoApproveToolbox = autoApproveToolbox;
     this._changed('settings');
-    return { settings: this.s.settings };
+    return { settings: { ...this.s.settings, autoApproveToolbox: this.autoApproveToolbox } };
   },
 
   /** Lead: point everyone at project knowledge files (CLAUDE.md, docs, memory exports). */
@@ -2289,7 +2326,7 @@ const ACTIONS = {
 
   async run_command(actor, { command, timeout_seconds = 120, wait_seconds = 45 }) {
     if (!command || !String(command).trim()) throw new RoomError('command is required.');
-    const c = this._requestCommand(actor, command, timeout_seconds, { trusted: this._trusted(String(command).trim()) });
+    const c = this._requestCommand(actor, command, timeout_seconds);
     return this._awaitCommand(c, Number(wait_seconds) || 0);
   },
 
@@ -2326,6 +2363,18 @@ export const RULES = [
 
 function isTeamChat(m, team = m.team) {
   return m.kind === 'chat' && m.from !== HUMAN_ID && m.from !== 'system' && m.to !== HUMAN_ID && (team === true || m.to != null);
+}
+
+function checkTarget(check) {
+  if (check.fileCount === undefined) return '';
+  const head = check.head ? `${check.head.slice(0, 7)} + ` : '';
+  return ` on ${head}${check.fileCount} task file${check.fileCount === 1 ? '' : 's'} (${check.fileHash})`;
+}
+
+function checkClaims(check) {
+  const claims = check.concurrentClaims || [];
+  if (!claims.length) return '';
+  return `\nConcurrent claims at check start: ${claims.map(({ by, file }) => `${by} (${file})`).join(', ')}.`;
 }
 
 function claimConflictsWithTask(claim, task) {

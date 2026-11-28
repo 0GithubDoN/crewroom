@@ -282,7 +282,7 @@ export function createMcpServer(ctx) {
 
   tool(
     'toolbox',
-    'Shared commands by name (lint, test...). list | add (name, command, description) | run (approved ones need no OK) | remove.',
+    'Shared commands by name (lint, test...). list | add (name, command, description) | run | remove. Approved entries can auto-run when enabled.',
     { action: z.enum(['list', 'add', 'run', 'remove']), name: z.string().optional(), command: z.string().optional(), description: z.string().optional(), wait_seconds: z.number().optional() },
     WRITE,
     act('toolbox'),

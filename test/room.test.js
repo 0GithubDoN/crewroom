@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,6 +273,9 @@ test('commands need the human: ask -> approve runs it; deny; off', async () => {
   await new Promise((r) => setTimeout(r, 50));
   const c = room.s.commands.at(-1);
   assert.equal(c.status, 'pending');
+  const notice = room.dashboardMessages().find((message) => message.commandId === c.id);
+  assert.equal(notice?.toId, HUMAN.id);
+  assert.equal(notice?.meta?.kind, 'command_request');
   await room.call('approve_command', HUMAN, { command_id: c.id, approve: true });
   const result = await pending;
   assert.equal(result.status, 'finished');
@@ -793,6 +797,68 @@ test('a check needs the human unless its command is an approved toolbox tool', a
   await until(() => room.s.tasks[t2.id].status === 'done');
   assert.equal(room.s.tasks[t2.id].checkResult.status, 'passed');
   assert.match((await room.call('toolbox', claude, { action: 'list' })).tools[0].command, /process\.exit\(0\)/);
+});
+
+test('toolbox auto-approval requires an approved exact command and respects the room setting', async (t) => {
+  const { room, members: [member] } = await setup('Claude');
+  t.after(() => room.close());
+  assert.equal(room.snapshot().settings.autoApproveToolbox, true);
+  await room.call('toolbox', member, { action: 'add', name: 'proposed', command: 'echo proposed' });
+  const unapproved = await room.call('run_command', member, { command: 'echo proposed', wait_seconds: 0 });
+  assert.equal(unapproved.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: unapproved.id, approve: false });
+
+  await room.call('toolbox', HUMAN, { action: 'add', name: 'approved', command: 'echo approved' });
+  const exact = await room.call('run_command', member, { command: 'echo approved', wait_seconds: 3 });
+  assert.equal(exact.exit_code, 0);
+  const changed = await room.call('run_command', member, { command: 'echo approved extra', wait_seconds: 0 });
+  assert.equal(changed.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: changed.id, approve: false });
+
+  assert.equal((await room.call('update_settings', HUMAN, { autoApproveToolbox: false })).settings.autoApproveToolbox, false);
+  const manual = await room.call('toolbox', member, { action: 'run', name: 'approved', wait_seconds: 0 });
+  assert.equal(manual.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: manual.id, approve: false });
+});
+
+test('task checks record HEAD, file contents at approval, and concurrent src/test claims', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  const repo = room.projectRoot;
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '--quiet', '--template=');
+  git('config', 'core.autocrlf', 'false');
+  git('add', '--', 'index.js');
+  git('-c', 'user.name=Crewroom Tests', '-c', 'user.email=crewroom@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Base');
+  const head = git('rev-parse', 'HEAD');
+
+  const first = (await room.call('ask', lead, { to: worker.name, title: 'Check the change', files: ['index.js'], check: 'echo check' })).task;
+  await room.call('take_task', worker, { task_id: first.id });
+  const file = path.join(repo, 'index.js');
+  fs.writeFileSync(file, 'submitted content\n');
+  await room.call('finish_task', worker, { task_id: first.id });
+  const pending = room.s.tasks[first.id].checkResult;
+  assert.equal(pending.status, 'waiting for approval');
+  await room.call('claim_file', peer, { paths: ['src/other.js', 'test/peer.test.js', 'README.md'] });
+  fs.writeFileSync(file, 'content at approval\n');
+  await room.call('approve_command', HUMAN, { command_id: pending.commandId });
+  await until(() => room.s.tasks[first.id].status === 'done');
+  const checked = room.s.tasks[first.id].checkResult;
+  assert.equal(checked.head, head);
+  assert.equal(checked.fileCount, 1);
+  assert.match(checked.fileHash, /^[a-f0-9]{12}$/);
+  assert.deepEqual(checked.concurrentClaims, [{ by: 'Peer', file: 'src/other.js' }, { by: 'Peer', file: 'test/peer.test.js' }]);
+  const result = (await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.find((m) => m.task_id === first.id && m.kind === 'result');
+  assert.ok(result.text.includes(`on ${head.slice(0, 7)} + 1 task file (${checked.fileHash})`));
+  assert.match(result.text, /Concurrent claims at check start: Peer \(src\/other\.js\), Peer \(test\/peer\.test\.js\)/);
+
+  const second = (await room.call('ask', lead, { to: worker.name, title: 'Repeat with different contents', files: ['index.js'], check: 'echo check' })).task;
+  await room.call('take_task', worker, { task_id: second.id });
+  fs.writeFileSync(file, 'submitted content\n');
+  await room.call('finish_task', worker, { task_id: second.id });
+  await room.call('approve_command', HUMAN, { command_id: room.s.tasks[second.id].checkResult.commandId });
+  await until(() => room.s.tasks[second.id].status === 'done');
+  assert.notEqual(room.s.tasks[second.id].checkResult.fileHash, checked.fileHash);
 });
 
 test('reviews: approve with stars or send back; ranks follow the track record and can be set by the lead', async () => {
