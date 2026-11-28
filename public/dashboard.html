@@ -259,20 +259,27 @@
     flex: 1; min-width: 0; min-height: 0;
     display: flex; flex-direction: column;
   }
-  /* Wide screens (>1600px): Table and Briefing sit side-by-side! */
+  /* Wide screens (>=1600px): Table (bounded ~460px + Recent team talk) and Briefing sit side-by-side! */
   @media (min-width: 1600px) {
     .workspace { flex-direction: row; }
     .table-zone {
       flex: 0 0 48% !important; max-height: none !important; height: 100%;
       border-bottom: 0 !important; border-right: 1px solid var(--border);
+      flex-direction: column; justify-content: center; gap: 18px;
+      padding: 20px 26px; overflow-y: auto;
     }
+    .table-stage { height: auto; max-width: 960px; }
+    .table-surface {
+      height: auto; aspect-ratio: 16 / 9; min-height: 186px; max-height: 278px;
+    }
+    .recent-talk { display: flex !important; }
     .briefing { flex: 1; min-width: 0; height: 100%; }
   }
 
   /* ---------------- 1. THE CREW TABLE ---------------- */
   .table-zone {
-    flex: 0 0 43%; min-height: 318px; max-height: 410px;
-    position: relative; padding: 14px 20px 10px;
+    flex: 0 0 auto; min-height: 318px; max-height: 416px;
+    position: relative; padding: 10px 20px 8px;
     border-bottom: 1px solid var(--border);
     background: var(--floor);
     display: flex; align-items: center; justify-content: center;
@@ -282,20 +289,20 @@
 
   /* 3-zone spatial table layout: Left seats | Center (Top seats + Tabletop + You seat) | Right seats */
   .table-stage {
-    position: relative; width: 100%; max-width: 1180px; height: 100%;
+    position: relative; width: 100%; max-width: 1180px; height: 100%; max-height: 460px;
     display: grid;
     grid-template-columns: minmax(144px, auto) minmax(0, 1fr) minmax(144px, auto);
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto auto auto;
     align-items: center; justify-items: center;
-    gap: 4px 10px;
+    gap: 6px 10px;
   }
   .table-stage.no-sides {
     grid-template-columns: 0px minmax(0, 1fr) 0px;
-    gap: 4px 0;
+    gap: 6px 0;
   }
   .table-surface {
     grid-row: 2; grid-column: 2;
-    width: 100%; height: 100%; min-height: 150px;
+    width: 100%; min-height: 156px; max-height: 236px;
     position: relative;
     background: var(--table);
     border: 2px solid var(--table-border);
@@ -310,8 +317,42 @@
   }
   .table-inner-grid {
     position: relative; z-index: 2; width: 100%; height: 100%;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: flex; align-items: center; justify-content: center; gap: 16px;
   }
+  .table-clear {
+    display: none; flex-direction: column; align-items: flex-start; gap: 6px;
+    padding: 10px 14px; border-radius: var(--r-md);
+    border: 1px dashed var(--border-strong); background: var(--surface);
+    max-width: 240px;
+  }
+  .table-clear.on { display: flex; }
+  .table-clear-title { font-size: 12.5px; font-weight: 700; color: var(--text); }
+  .table-clear-sub { font-size: 11.5px; color: var(--text-3); }
+
+  /* Recent team talk card (shown below Crew Table in side-by-side mode >= 1600px) */
+  .recent-talk {
+    display: none; position: relative; z-index: 4;
+    width: 100%; max-width: 960px; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+    overflow: hidden; flex: none;
+  }
+  .rt-head {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface-2);
+  }
+  .rt-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); }
+  .rt-list { display: flex; flex-direction: column; }
+  .rt-row {
+    display: flex; align-items: baseline; gap: 8px; padding: 7px 12px;
+    border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0;
+    background: transparent; text-align: left; width: 100%; font-size: 12.5px; font-weight: 400;
+    justify-content: flex-start;
+  }
+  .rt-row:last-child { border-bottom: 0; }
+  .rt-row:hover { background: var(--surface-2); }
+  .rt-who { font-weight: 700; flex: none; white-space: nowrap; }
+  .rt-txt { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .rt-ts { color: var(--text-3); font-size: 11px; flex: none; }
   .table-tasks-col {
     flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px;
     align-items: center; justify-content: center; max-height: 100%; overflow-y: auto; padding: 2px;
@@ -1015,6 +1056,11 @@
               <div class="sp-card" id="shippedTop">No shipped tasks yet</div>
               <div class="sp-sub" id="shippedSub">Completed work lands here</div>
             </button>
+            <div class="table-clear" id="tableClear">
+              <div class="table-clear-title">Table is clear</div>
+              <div class="table-clear-sub">No open tasks right now.</div>
+              <button class="small primary" type="button" id="tableClearNewBtn">+ New task</button>
+            </div>
             <div class="table-tasks-col" id="tableTasksRight"></div>
           </div>
         </div>
@@ -1032,6 +1078,16 @@
             <button class="small" type="button" id="tableNewTaskBtn">+ Task</button>
           </div>
         </div>
+      </div>
+
+      <div class="recent-talk" id="recentTalk" aria-label="Recent team talk">
+        <div class="rt-head">
+          <span class="rt-title">Recent team talk</span>
+          <span class="cnt-badge subtle" id="recentTalkCnt"></span>
+          <span class="spacer"></span>
+          <button class="small ghost" type="button" id="recentTalkOpen">Open full log →</button>
+        </div>
+        <div class="rt-list" id="recentTalkList"></div>
       </div>
     </section>
 
@@ -1545,56 +1601,71 @@ function seatHtml(m) {
   </div>`;
 }
 
-// Distribute seats around the WHOLE table (top + left flank + right flank)
+// Strip duplicate leading "T17" from task titles when the task ID is already displayed.
+function cleanTaskTitle(t) {
+  const title = String(t?.title || '').trim();
+  if (!t?.id) return title;
+  const re = new RegExp(`^${t.id.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?:\\s*[:\\-·.]\\s*|\\s+)`, 'i');
+  return title.replace(re, '') || title;
+}
+
+// Distribute seats around the WHOLE table (1 left flank, 1 right flank, rest along top — never clips vertically)
 function splitSeatZones(members) {
   const n = members.length;
-  if (n <= 3) return { top: members, left: [], right: [] };
-  if (n === 4) return { left: [members[1]], top: [members[0], members[2]], right: [members[3]] };
-  if (n === 5) return { left: [members[1]], top: [members[0], members[2], members[3]], right: [members[4]] };
-  const left = [], top = [], right = [];
-  members.forEach((m, i) => {
-    if (i % 3 === 1 && left.length < 2) left.push(m);
-    else if (i % 3 === 2 && right.length < 2) right.push(m);
-    else top.push(m);
-  });
-  return { top, left, right };
+  if (n <= 1) return { top: members, left: [], right: [] };
+  if (n === 2) return { left: [members[0]], top: [], right: [members[1]] };
+  if (n === 3) return { left: [members[1]], top: [members[0]], right: [members[2]] };
+  return {
+    left: [members[1]],
+    right: [members[2]],
+    top: [members[0], ...members.slice(3)],
+  };
 }
 
 function tableTaskCardHtml(t) {
   const owner = t.owner || t.assigned_to || 'anyone';
   const ownerCol = memberByName(owner) ? colorOf(owner) : 'var(--text-3)';
-  return `<div class="tcard" draggable="true" data-drag-task="${esc(t.id)}" data-open-task="${esc(t.id)}" title="${esc(t.title)} — drag to a seat to reassign">
+  const label = cleanTaskTitle(t);
+  return `<div class="tcard" draggable="true" data-drag-task="${esc(t.id)}" data-open-task="${esc(t.id)}" title="${esc(label)} — drag to a seat to reassign">
     <div class="tcard-h"><span class="tid">${esc(t.id)}</span><span class="towner" style="color:${ownerCol}">${esc(owner)}</span><span class="tstate ${t.status}">${TASK_LABEL[t.status] || t.status}</span></div>
-    <div class="tcard-t">${esc(t.title)}</div>
+    <div class="tcard-t">${esc(label)}</div>
   </div>`;
 }
 
 function renderTable(members, activeTasks, finishedTasks) {
   const zones = splitSeatZones(members);
   $('tableStage').classList.toggle('no-sides', !zones.left.length && !zones.right.length);
-  setHtml($('seatsTop'), zones.top.length ? zones.top.map(seatHtml).join('') : '<div class="empty" style="padding:4px">No AI at the table yet — click <b>Invite AI</b>.</div>');
+  setHtml($('seatsTop'), zones.top.length ? zones.top.map(seatHtml).join('') : (members.length ? '' : '<div class="empty" style="padding:4px">No AI at the table yet — click <b>Invite AI</b>.</div>'));
   setHtml($('seatsLeft'), zones.left.map(seatHtml).join(''));
   setHtml($('seatsRight'), zones.right.map(seatHtml).join(''));
 
-  // Place open tasks onto the left & right tabletop zones (balanced around the center Shipped pile)
-  const leftOwners = new Set([...zones.left.map((m) => m.name), ...zones.top.slice(0, Math.ceil(zones.top.length / 2)).map((m) => m.name)]);
-  const leftTasks = [], rightTasks = [];
-  for (const t of activeTasks) {
-    const o = t.owner || t.assigned_to;
-    if (leftOwners.has(o) || (!rightTasks.length && leftTasks.length < rightTasks.length)) leftTasks.push(t);
-    else rightTasks.push(t);
+  // Place open tasks onto the left & right tabletop zones, or show calm empty state when clear
+  const hasTasks = activeTasks.length > 0;
+  $('tableClear').classList.toggle('on', !hasTasks);
+  $('tableTasksLeft').style.display = hasTasks ? '' : 'none';
+  $('tableTasksRight').style.display = hasTasks ? '' : 'none';
+  if (hasTasks) {
+    const leftOwners = new Set([...zones.left.map((m) => m.name), ...zones.top.slice(0, Math.ceil(zones.top.length / 2)).map((m) => m.name)]);
+    const leftTasks = [], rightTasks = [];
+    for (const t of activeTasks) {
+      const o = t.owner || t.assigned_to;
+      if (leftOwners.has(o) || (!rightTasks.length && leftTasks.length < rightTasks.length)) leftTasks.push(t);
+      else rightTasks.push(t);
+    }
+    while (leftTasks.length > rightTasks.length + 1) rightTasks.push(leftTasks.pop());
+    while (rightTasks.length > leftTasks.length + 1) leftTasks.push(rightTasks.pop());
+    setHtml($('tableTasksLeft'), leftTasks.map(tableTaskCardHtml).join(''));
+    setHtml($('tableTasksRight'), rightTasks.map(tableTaskCardHtml).join(''));
+  } else {
+    setHtml($('tableTasksLeft'), '');
+    setHtml($('tableTasksRight'), '');
   }
-  // Rebalance if one side is overloaded while the other is empty
-  while (leftTasks.length > rightTasks.length + 1) rightTasks.push(leftTasks.pop());
-  while (rightTasks.length > leftTasks.length + 1) leftTasks.push(rightTasks.pop());
-  setHtml($('tableTasksLeft'), leftTasks.map(tableTaskCardHtml).join(''));
-  setHtml($('tableTasksRight'), rightTasks.map(tableTaskCardHtml).join(''));
 
   // Center Shipped pile
   $('shippedCnt').textContent = String(finishedTasks.length);
   if (finishedTasks.length) {
     const top = finishedTasks[0];
-    $('shippedTop').textContent = `${top.id} · ${top.title}`;
+    $('shippedTop').textContent = `${top.id} · ${cleanTaskTitle(top)}`;
     const stars = top.review?.rating ? '★'.repeat(top.review.rating) + ' · ' : '';
     $('shippedSub').textContent = `${stars}${top.owner || top.assigned_to || 'done'}`;
   } else {
@@ -1782,6 +1853,16 @@ function renderTalkSheet() {
     </div>
   `).join('') : '<div class="empty">No AI-to-AI team talk yet. Background messages between teammates appear here and arc across the table.</div>';
   setHtml($('talkList'), html);
+
+  // Recent team talk panel under the table in side-by-side mode (>= 1600px)
+  $('recentTalkCnt').textContent = n ? String(n) : '';
+  const recent5 = allTeam.slice(-5).reverse();
+  const rtHtml = recent5.length ? recent5.map((m) => {
+    const pairAttr = m.to && m.to !== 'everyone' ? `data-open-pair="${esc(m.from)}|${esc(m.to)}"` : 'data-open-all-talk="1"';
+    const preview = String(m.text || '').replace(/\s+/g, ' ').trim();
+    return `<button class="rt-row" type="button" ${pairAttr}><span class="rt-who"><span style="color:${colorOf(m.from)}">${esc(m.from)}</span> → <span style="color:${m.to !== 'everyone' ? colorOf(m.to) : 'var(--text-2)'}">${esc(m.to)}</span></span><span class="rt-txt">${esc(preview)}</span><span class="rt-ts">${new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></button>`;
+  }).join('') : '<div class="empty" style="padding:10px">No AI-to-AI team talk yet. Background messages arc across the table and appear here.</div>';
+  setHtml($('recentTalkList'), rtHtml);
 }
 
 // ---------------- Briefing Feed (Human-facing only; NEVER m.team) ----------------
@@ -2124,7 +2205,7 @@ function render() {
     return `<div class="chk ${stName.split(' ')[0]}">${label}<code>${esc(c?.command || t.check)}</code>${c?.output ? `<details data-chk-out="${t.id}"><summary class="faint">output</summary><div class="diff" style="max-height:200px">${esc(c.output)}</div></details>` : ''}</div>`;
   };
   const taskCard = (t) => `<div class="card"><div class="row"><span class="st ${t.status}">${TASK_LABEL[t.status] || t.status}</span><span class="faint" style="font-size:11.5px">${t.id} · ${esc(t.kind)}${t.rework ? ` · reworked ${t.rework}×` : ''}</span>${t.review ? `<span class="spacer"></span><span style="font-size:11.5px;color:${t.review.verdict === 'approve' ? 'var(--ok)' : 'var(--warn)'}">${t.review.verdict === 'approve' ? `approved${t.review.rating ? ` ${'★'.repeat(t.review.rating)}` : ''}` : 'changes asked'} · ${esc(t.review.by)}</span>` : ''}</div>
-    <div class="t" style="margin-top:4px">${esc(t.title)}</div><div class="muted" style="font-size:12px">${esc(t.from)} → ${esc(t.owner || t.assigned_to)}</div>
+    <div class="t" style="margin-top:4px">${esc(cleanTaskTitle(t))}</div><div class="muted" style="font-size:12px">${esc(t.from)} → ${esc(t.owner || t.assigned_to)}</div>
     ${t.done_when ? `<div class="dw">Done when: ${esc(t.done_when)}</div>` : ''}${checkLine(t)}${t.result ? `<div class="r">${esc(t.result)}</div>` : ''}
     ${t.changes?.length || t.status === 'done' ? `<div class="acts">${t.changes?.length ? `<button class="small" data-diff="${t.id}" title="${esc(t.changes.map((c) => c.file).join(', '))}">Changes · ${t.changes.length} file${t.changes.length > 1 ? 's' : ''}</button>` : ''}${t.status === 'done' && t.review?.verdict !== 'approve' ? `<button class="small" data-review="${t.id}" data-verdict="approve">✓ Approve</button><button class="small" data-review="${t.id}" data-verdict="changes">↩ Request changes</button>` : ''}</div>` : ''}</div>`;
   const tasksHtml = (activeTasks.length ? activeTasks.map(taskCard).join('') : '<div class="empty">No active tasks.</div>')
@@ -2419,6 +2500,8 @@ $('stopRoomBtn').onclick = async () => {
 const openNewTask = () => { $('taskForm').reset(); $('taskDlg').showModal(); };
 $('newTaskBtn').onclick = openNewTask;
 $('tableNewTaskBtn').onclick = openNewTask;
+$('tableClearNewBtn').onclick = openNewTask;
+$('recentTalkOpen').onclick = () => openSheet('talk', { pair: null });
 $('taskDlg').addEventListener('close', () => {
   if ($('taskDlg').returnValue !== 'ok' || !$('taskTitle').value.trim()) return;
   act('ask', { title: $('taskTitle').value.trim(), to: $('taskTo').value || undefined, kind: $('taskKind').value, details: $('taskDetails').value, done_when: $('taskDone').value.trim() || undefined, check: $('taskCheck').value.trim() || undefined });
@@ -2442,6 +2525,11 @@ $('older').onclick = async () => {
 
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('.react-pick, .react-add')) document.querySelector('.react-pick')?.remove();
+
+  // Open Talk sheet from Recent team talk rows
+  const openPair = e.target.closest('[data-open-pair]');
+  if (openPair) { openSheet('talk', { pair: openPair.dataset.openPair.split('|') }); return; }
+  if (e.target.closest('[data-open-all-talk]')) { openSheet('talk', { pair: null }); return; }
 
   // Open member controls from seat ⋯ button
   const openMem = e.target.closest('[data-open-member]');
