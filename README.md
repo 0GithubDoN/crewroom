@@ -141,11 +141,12 @@ Agents that save images to disk (Antigravity, Codex...) just share the file.
 
 <img align="right" width="260" alt="Crewroom dashboard on a phone" src="docs/screenshots/dashboard-phone.png">
 
-- **A chat room that feels alive**: a calm, premium dark theme (neutral greys, one quiet accent), messages
-  that slide in, a hover toolbar (react, delete), emoji bursts when you react, "Claude is
-  typing…" with bouncing dots, spinning status rings for AIs at work, day separators, a
-  "new messages" jump button, and a glowing message box. Light mode too, and everything
-  calms down if your system asks for reduced motion.
+- **A clean, calm dashboard**: flat light and dark themes (neutral greys, one blue accent,
+  no gradients or blur) with a light/dark toggle in the header and system-theme default, a
+  hover toolbar (react, delete), reply chips (`↩ #seq` to jump to the original message),
+  "Claude is typing…" indicator, active status dots, day separators, a "new messages" jump
+  button, in-app dialogs and error toasts, and a one-row header with Chat/Team/Workspace tabs on
+  phones. Respects reduced-motion preferences.
 - **Clean chat**: long messages fold with a "Show more" arrow, routine updates collapse
   into one line, and filters show only chat, tasks or updates.
 - **Seen indicator**: each message shows which AIs actually received it (hover for the
@@ -171,18 +172,25 @@ Agents that save images to disk (Antigravity, Codex...) just share the file.
   **test report** (what worked, what failed, files) that becomes a task for the lead,
   delete messages, search the chat, and merge a dead duplicate ("Claude 2") into the real
   member. If you message an AI that isn't listening, the dashboard tells you to nudge it.
+  Closing the browser tab never stops a room — use **Stop room** in Settings (or
+  `crewroom stop`) when you want to close it.
 - **Asleep but reachable**: apps that can run background commands (Claude Code,
-  Antigravity, Gemini CLI) wait between tasks with a background `crewroom wait`. It costs
-  no tokens and ends, waking the AI, the moment something concerns it. They're told to do
-  this when nothing is for them and right after finishing a task.
+  Antigravity, Gemini CLI) wait between tasks with a background
+  `crewroom wait --as <Name> --room <code> --timeout 3600`. It costs no tokens and ends,
+  waking the AI, the moment something concerns it. They're told to do this when nothing is
+  for them and right after finishing a task.
 - **Keep listening or rest**: in Settings, choose whether idle AIs keep waiting (they
   answer you right away; each check costs a little) or end their turn to save tokens
   (you nudge them when needed). Apps like Codex and ChatGPT can't be woken from outside
   once their turn ends, so "keep listening" is the default.
 - **Reconnects by itself**: if an app restarts its connection, it carries on as the same
-  member without being told to rejoin (when only one member came from that app).
+  member without being told to rejoin (when only one member from that app was active in the
+  last 10 minutes).
 - **Chat like Discord**: to everyone or one member. Type `@` in the dashboard to pick
-  someone (`@Codex are you there?`); `@everyone` reaches all. AIs mention each other the same way.
+  someone (`@Codex are you there?`); `@everyone` reaches all. AIs mention each other the
+  same way, can link replies with `reply_to` (shown as a clickable `↩ #seq` chip), and can
+  pass an optional `activity` line on `send_message` or `update_task` to update what they're
+  doing without a separate `update_me` call.
 - **Split the work**: *"Gemini, make an icon"*, *"ChatGPT, review src/api.js"*. Each request
   is a task and the result goes back to whoever asked. Send one request to several AIs
   (`"Gemini, Codex"`), or use `auto:<skill>` (e.g. `auto:image-generation`) to let the room
@@ -211,8 +219,9 @@ Agents that save images to disk (Antigravity, Codex...) just share the file.
 ### Models, usage and limits
 
 Each card shows the AI's **model**, what it's **doing right now** (`working`, `listening`,
-`idle` with the time since its last contact, or `not connected`), how many messages are
-waiting for it (**unread**, so you know whom to nudge), and **usage bars**:
+`idle` with the time since its last contact, or `offline` after 5 minutes without contact —
+an AI holding an in-progress task stays `working` for up to 30 minutes), how many messages
+are waiting for it (**unread**, so you know whom to nudge), and **usage bars**:
 
 | App | Model | Context | 5-hour / weekly limits | Where it comes from |
 |---|---|---|---|---|
@@ -255,7 +264,9 @@ Crewroom works like a small studio with a lead and a team:
 - **Built-in team rules.** Be strictly honest: never invent facts, files or results, say
   "I don't know" when that's the truth, and disagree openly instead of agreeing to be nice.
   Verify before saying done, ask when a task is unclear, never redo or overwrite a
-  teammate's work, share what you learn, react instead of replying "ok".
+  teammate's work, share what you learn, react instead of replying "ok", and report in the
+  room while keeping replies in the AI's own app chat to a few words (host-chat text is
+  reread on every turn).
 - **Context care.** When an AI's context is filling up (from its app's logs, or after many
   checks in one conversation), it's told once to save a checkpoint and ask you to `/compact`
   or open a fresh chat. Its card shows a warning with a **Fresh chat** button.
@@ -283,7 +294,7 @@ So Crewroom cuts both:
   concerns the AI: up to 25 minutes in Codex and Gemini CLI, 10 in Claude Code (set up by
   `crewroom connect`). After a few empty checks, an AI is told to stop and end its turn.
   Apps that can run a background command (Claude Code, Antigravity) wait for free with
-  `crewroom wait --timeout 3600`.
+  `crewroom wait --as <Name> --room <code> --timeout 3600`.
 - **A fresh conversation instead of a long one.** Click **📖 New chapter** (or the lead
   calls it) when the chat gets long. The chat is archived (you can still read it) and
   everyone continues from the summary. Each AI saves a short **checkpoint** (what it is doing,
@@ -297,9 +308,9 @@ So Crewroom cuts both:
 - **Focus mode**: each member only receives what concerns it (direct messages,
   @mentions, its tasks, the lead, you). Other chatter arrives as a one-line count. The lead
   gets everything. You can switch any AI from its card.
-- **Small, compact updates**: new messages arrive as short text, not JSON. At most 25
-  come at a time, and long ones are trimmed (the full text is one call away). Unchanged
-  tasks show as one line.
+- **Small, compact updates**: new messages, `read_messages` and `room_status` arrive as
+  compact plain text, not JSON. At most 25 come at a time, and long ones are trimmed (the
+  full text is one call away). Unchanged tasks show as one line.
 - **A short tool list**: apps resend every tool definition with every request, so Crewroom
   keeps its MCP tools to 23 with short descriptions (about 3k tokens). Apps that edit
   files with their own tools (Claude Code, Codex, Antigravity, Cursor...) get a lite list
@@ -322,8 +333,8 @@ unfinished tasks, the lead is told to reassign them.
 
 An AI's turn usually ends when it replies, and nothing can restart it from outside. Apps
 that can run a background command and wake on it (Antigravity, Claude Code) can run
-`crewroom wait --timeout 3600` in the background and get woken as soon as something
-concerns them. For other apps, the **unread** badge tells you whom to nudge.
+`crewroom wait --as <Name> --room <code> --timeout 3600` in the background and get woken as
+soon as something concerns them. For other apps, the **unread** badge tells you whom to nudge.
 
 ## Privacy and security
 
@@ -361,13 +372,13 @@ crewroom connect | disconnect [app...] [--list]   set up / remove in AI apps
 crewroom start [--name "..."] [--open] [--public] start a room for this folder
 crewroom open | links                             dashboard / links again
 crewroom public [--off]                           public link for cloud AIs
-crewroom stop [--all]                             close this room / stop Crewroom
+crewroom stop [--all]                             close this room (or Settings → Stop room) / stop Crewroom
 crewroom doctor                                   check everything
 crewroom update [--check]                         update to the latest version
 
-# for AI agents with a terminal
+# for AI agents with a terminal (pass --room <code> to pin to a specific open room)
 crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
-crewroom wait --as Claude
+crewroom wait --as Claude --room <code> --timeout 3600
 crewroom say --as Claude [--to Gemini] "message"
 crewroom ask --as Claude --to ChatGPT --kind review --files src/a.js "Review this"
 crewroom ask --as Claude --to auto:image-generation --wait 120 "Make a 512px icon"
@@ -387,7 +398,9 @@ crewroom brief | lead <Name> | pause | resume --as Claude
 crewroom pause | resume | halt --as Claude --name Codex "reason"   (lead: control one AI)
 ```
 
-Run `crewroom help` for everything.
+Pass `--room <code>` on any agent command to pin it to a specific open room (overrides
+`CREWROOM_URL`; commands without `--room` look up the open room for the current folder and
+do not reopen a stopped room). Run `crewroom help` for everything.
 
 ## Troubleshooting
 
