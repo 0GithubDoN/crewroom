@@ -3,6 +3,7 @@
 // to the local hub's /mcp endpoint, starting the hub if needed, and reconnects
 // transparently if the hub restarts.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -22,7 +23,8 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
   if (wait) query.set('wait', String(wait));
   const qs = query.size ? `?${query}` : '';
   const pending = new Map(); // internal request id -> resolve
-  const longWaits = new Map(); // app request id -> { current internal id, cancelled }
+  const waits = new Map(); // app request id -> AbortController
+  const waitRequest = new AsyncLocalStorage();
   // While a wait is open, a small progress signal every 20s tells apps that honour it not to
   // time the call out. It costs no tokens: nothing reaches the model until the wait returns.
   const keepAlive = new Map(); // app request id -> interval
@@ -48,15 +50,29 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
 
   const connect = async () => {
     const info = await ensureHub({ home });
-    const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${info.port}/mcp${qs}`));
+    const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${info.port}/mcp${qs}`), {
+      async fetch(url, init) {
+        const waitSignal = waitRequest.getStore();
+        if (!waitSignal) return fetch(url, init);
+        const signals = [waitSignal, init?.signal].filter(Boolean);
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        for (const signal of signals) signal.addEventListener('abort', abort, { once: true });
+        if (signals.some((signal) => signal.aborted)) abort();
+        try {
+          return await fetch(url, { ...init, signal: controller.signal });
+        } finally {
+          for (const signal of signals) signal.removeEventListener('abort', abort);
+        }
+      },
+    });
     t.onmessage = (m) => {
       if (m.id === REINIT_ID || m.id === REJOIN_ID) return;
       if (pending.has(m.id)) {
         pending.get(m.id)(m);
-        pending.delete(m.id);
         return;
       }
-      if (keepAlive.has(m.id)) stopKeepAlive(m.id);
+      if (typeof m.id === 'string' && m.id.startsWith('__crewroom_wait_')) return;
       if (joinIds.has(m.id)) {
         joinIds.delete(m.id);
         try {
@@ -65,74 +81,95 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
       }
       stdio.send(m).catch(() => {});
     };
-    t.onerror = (err) => log('connection:', err.message);
+    t.onerror = (err) => {
+      if (!waitRequest.getStore()?.aborted) log('connection:', err.message);
+    };
     await t.start();
     return t;
   };
 
   const reconnect = () => {
-    reconnecting ||= (async () => {
+    reconnecting ||= waitRequest.exit(async () => {
       log('hub connection lost, reconnecting...');
       await http?.close().catch(() => {});
       http = await connect();
       if (initRequest) await http.send({ ...initRequest, id: REINIT_ID });
       if (initialized) await http.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       if (token) await http.send({ jsonrpc: '2.0', id: REJOIN_ID, method: 'tools/call', params: { name: 'join_room', arguments: { token, name: 'rejoin' } } });
-    })().finally(() => { reconnecting = null; });
+    }).finally(() => { reconnecting = null; });
     return reconnecting;
   };
 
-  const send = async (msg) => {
+  const send = async (msg, signal) => {
     try {
       if (reconnecting) await reconnecting;
+      signal.throwIfAborted();
       await http.send(msg);
     } catch (err) {
+      if (signal.aborted) throw err;
       await reconnect();
+      signal.throwIfAborted();
       await http.send(msg);
     }
   };
-  const request = (msg) => new Promise((resolve, reject) => {
-    pending.set(msg.id, resolve);
-    send(msg).catch((err) => {
-      pending.delete(msg.id);
-      reject(err);
-    });
+  const request = (msg, signal) => new Promise((resolve, reject) => {
+    const finish = (settle, value) => {
+      if (!pending.delete(msg.id)) return;
+      signal.removeEventListener('abort', cancel);
+      settle(value);
+    };
+    const cancel = () => finish(reject, signal.reason);
+    pending.set(msg.id, (reply) => finish(resolve, reply));
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) {
+      cancel();
+      return;
+    }
+    waitRequest.run(signal, () => send(msg, signal)).catch((err) => finish(reject, err));
   });
 
-  // One long wait for the app = several shorter calls to the hub (each HTTP request must end
-  // within ~5 minutes). Empty answers in between are swallowed: the app is only woken once.
-  const longWait = async (msg, seconds) => {
+  // Keep waits within the hub's HTTP limit without waking the app between empty chunks.
+  const waitForApp = async (msg, seconds) => {
+    const chunked = seconds > CHUNK_SECONDS;
     const deadline = Date.now() + Math.min(seconds, 3600) * 1000;
-    const state = { id: null, cancelled: false };
-    longWaits.set(msg.id, state);
+    const controller = new AbortController();
+    waits.set(msg.id, controller);
+    startKeepAlive(msg);
     try {
       for (let n = 0; ; n++) {
         const chunk = Math.max(1, Math.min(Math.ceil((deadline - Date.now()) / 1000), CHUNK_SECONDS));
-        state.id = `__crewroom_wait_${msg.id}_${n}`;
-        const reply = await request({ ...msg, id: state.id, params: { ...msg.params, arguments: { ...msg.params.arguments, timeout_seconds: chunk } } });
-        if (state.cancelled) return;
+        const params = chunked
+          ? { ...msg.params, arguments: { ...msg.params.arguments, timeout_seconds: chunk } }
+          : msg.params;
+        const id = `__crewroom_wait_${msg.id}_${n}`;
+        const reply = await request({ ...msg, id, params }, controller.signal);
+        if (controller.signal.aborted) return;
         const text = reply.result?.content?.[0]?.text || '';
-        if (reply.error || reply.result?.isError || !text.startsWith('nothing new') || deadline - Date.now() < 500) {
+        if (!chunked || reply.error || reply.result?.isError || !text.startsWith('nothing new') || deadline - Date.now() < 500) {
           await stdio.send({ ...reply, id: msg.id });
           return;
         }
       }
+    } catch (err) {
+      if (!controller.signal.aborted) throw err;
     } finally {
-      longWaits.delete(msg.id);
+      waits.delete(msg.id);
       stopKeepAlive(msg.id);
     }
   };
 
   const forward = async (msg) => {
-    if (msg.method === 'notifications/cancelled' && longWaits.has(msg.params?.requestId)) {
-      const state = longWaits.get(msg.params.requestId);
-      state.cancelled = true;
-      msg = { ...msg, params: { ...msg.params, requestId: state.id } };
+    if (msg.method === 'notifications/cancelled') {
+      const controller = waits.get(msg.params?.requestId);
+      if (controller) {
+        controller.abort();
+        stopKeepAlive(msg.params.requestId);
+        return;
+      }
     }
     if (msg.method === 'tools/call' && msg.params?.name === 'wait_for_updates') {
-      startKeepAlive(msg);
       const seconds = Number(msg.params.arguments?.timeout_seconds ?? wait ?? 45);
-      if (seconds > CHUNK_SECONDS) return longWait(msg, seconds);
+      return waitForApp(msg, seconds);
     }
     if (isInitializeRequest(msg)) initRequest = msg;
     if (msg.method === 'tools/call' && msg.params?.name === 'join_room') joinIds.add(msg.id);

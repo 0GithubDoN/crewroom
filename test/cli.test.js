@@ -17,7 +17,7 @@ const home = tmp('crewroom-h-');
 const fakeUserHome = tmp('crewroom-u-');
 const project = tmp('crewroom-p-');
 const env = { ...process.env, CREWROOM_HOME: home, CREWROOM_PORT: '0', HOME: fakeUserHome, USERPROFILE: fakeUserHome, CREWROOM_NO_UPDATE_CHECK: '1' };
-const cli = (args, opts = {}) => run(process.execPath, [CLI, ...args], { cwd: project, env, ...opts });
+const cli = (args, opts = {}) => run(process.execPath, [CLI, ...args], { cwd: project, env, ...opts, windowsHide: true });
 
 before(() => fs.writeFileSync(path.join(project, 'README.md'), '# demo\n'));
 after(async () => { await cli(['stop', '--all']).catch(() => {}); });
@@ -99,6 +99,42 @@ test('stdio bridge: one long wait spans several hub calls, wakes on news, and li
   assert.match(r.content[0].text, /@Waiter ping/);
 });
 
+test('stdio bridge stops sending progress after a wait is cancelled', { timeout: 10_000 }, async (t) => {
+  await cli(['start', '--json']);
+  const links = JSON.parse((await cli(['links', '--json'])).stdout);
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [CLI, 'mcp'],
+    env: { ...env, CREWROOM_WAIT_CHUNK: '1', CREWROOM_KEEPALIVE_MS: '100' },
+    stderr: 'pipe',
+  });
+  const client = new Client({ name: 'cancel-wait-sim', version: '1.0.0' });
+  await client.connect(transport);
+  t.after(() => client.close());
+  await client.callTool({ name: 'join_room', arguments: { invite: links.code, name: 'Cancelled Waiter' } });
+  await client.callTool({ name: 'wait_for_updates', arguments: { timeout_seconds: 0 } });
+
+  const controller = new AbortController();
+  let lateProgress = 0;
+  const onmessage = transport.onmessage;
+  transport.onmessage = (message) => {
+    if (controller.signal.aborted && message.method === 'notifications/progress') lateProgress++;
+    onmessage(message);
+  };
+  let firstProgress;
+  const progress = new Promise((resolve) => { firstProgress = resolve; });
+  const pending = client.callTool({ name: 'wait_for_updates', arguments: { timeout_seconds: 12 } }, undefined, {
+    signal: controller.signal, onprogress: firstProgress,
+  });
+  await progress;
+  controller.abort();
+  await assert.rejects(pending);
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(lateProgress, 0);
+  const status = await client.callTool({ name: 'room_status', arguments: { scope: 'me' } });
+  assert.ok(!status.isError);
+});
+
 test('connect writes app configs (JSON + TOML), keeps other servers, and disconnect removes them', async () => {
   fs.mkdirSync(path.join(fakeUserHome, '.cursor'), { recursive: true });
   fs.writeFileSync(path.join(fakeUserHome, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
@@ -139,7 +175,7 @@ test('say --stdin keeps backticks, tabs, quotes, Windows paths and Unicode exact
   await cli(['join', '--name', 'Quoter', '--app', 'PowerShell agent']);
   const text = 'Use `ddon_type` and\ttabs, "quotes", C:\\Users\\me\\app.js, ünïcødé ✓\nsecond line';
   await new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [CLI, 'say', '--as', 'Quoter', '--stdin'], { cwd: project, env });
+    const p = spawn(process.execPath, [CLI, 'say', '--as', 'Quoter', '--stdin'], { cwd: project, env, windowsHide: true });
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
     p.stdin.end(`${text}\n`);
   });
@@ -150,7 +186,7 @@ test('say --stdin keeps backticks, tabs, quotes, Windows paths and Unicode exact
   assert.match(bell.stderr, /crewroom warning: Removed 1 control character/);
 
   const line = await new Promise((resolve) => {
-    const p = spawn(process.execPath, [CLI, 'statusline'], { env });
+    const p = spawn(process.execPath, [CLI, 'statusline'], { env, windowsHide: true });
     let out = '';
     p.stdout.on('data', (c) => (out += c));
     p.on('exit', () => resolve(out.trim()));

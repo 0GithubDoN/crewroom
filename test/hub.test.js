@@ -40,13 +40,14 @@ after(async () => {
 
 async function mcpClient(url) {
   const client = new Client({ name: 'test-client', version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+  const transport = new StreamableHTTPClientTransport(new URL(url));
+  await client.connect(transport);
   const call = async (name, args = {}, { ok = true } = {}) => {
     const r = await client.callTool({ name, arguments: args });
     if (ok) assert.ok(!r.isError, r.content?.[0]?.text);
     return r;
   };
-  return { client, call, json: (r) => JSON.parse(r.content[0].text) };
+  return { client, transport, call, json: (r) => JSON.parse(r.content[0].text) };
 }
 
 test('invite page, dashboard key, host check, hub API key', async () => {
@@ -78,6 +79,97 @@ test('REST: join, send, wait, and the human through the admin key', async () => 
   assert.equal(w.new_messages.at(-1).from, 'Human');
   assert.equal((await api('send', { text: 'x' })).status, 401);
   assert.equal((await api('send', { text: 'x' }, { 'x-admin-key': 'wrong' })).status, 403);
+});
+
+test('MCP read_messages returns compact lines, not JSON', async (t) => {
+  const { client, call } = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => client.close());
+  await call('join_room', { invite: room.code, name: 'Reader' });
+  await call('send_message', { text: 'line one\nline two' });
+  const text = (await call('read_messages', { limit: 1 })).content[0].text;
+  assert.match(text, /^#\d+ \d\d:\d\d Reader: line one\n {6}line two$/);
+  const seq = Number(text.match(/^#(\d+)/)[1]);
+  assert.match((await call('read_messages', { seq })).content[0].text, /^#\d+ .*Reader: line one/);
+});
+
+test('an MCP wait disconnect stops listening and leaves the next message unread', { timeout: 5_000 }, async (t) => {
+  const { client, call, json, transport } = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => client.close());
+  const joined = json(await call('join_room', { invite: room.code, name: 'Interrupted listener' }));
+  const member = room.memberByToken(joined.your_token);
+  await call('wait_for_updates', { timeout_seconds: 0 });
+
+  const listening = new Promise((resolve) => {
+    const onChange = () => {
+      if (room.memberStatus(member) !== 'listening') return;
+      room.off('change', onChange);
+      resolve();
+    };
+    room.on('change', onChange);
+    t.after(() => room.off('change', onChange));
+  });
+  const pending = transport.send({
+    jsonrpc: '2.0', id: 'interrupted-wait', method: 'tools/call',
+    params: { name: 'wait_for_updates', arguments: { timeout_seconds: 10 } },
+  });
+  const interrupted = assert.rejects(pending);
+  await listening;
+  await transport.close();
+  await interrupted;
+  await room.call('send', HUMAN, { text: 'message after interruption', to: member.name });
+
+  // Give an orphan wait enough time to finish its message batch.
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  const saved = room.s.messages.find((message) => message.text === 'message after interruption');
+  assert.ok(!saved.seenBy?.includes(member.id));
+  assert.notEqual(room.memberStatus(member), 'listening');
+
+  const reconnected = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => reconnected.client.close());
+  await reconnected.call('join_room', { token: joined.your_token, name: member.name });
+  const result = await reconnected.call('wait_for_updates', { timeout_seconds: 0 });
+  assert.match(result.content[0].text, /message after interruption/);
+  assert.ok(saved.seenBy.includes(member.id));
+  const next = await reconnected.call('wait_for_updates', { timeout_seconds: 0 });
+  assert.doesNotMatch(next.content[0].text, /message after interruption/);
+});
+
+test('an MCP wait commits its cursor only after the response is written', { timeout: 5_000 }, async (t) => {
+  const { client, transport, call, json } = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => client.close());
+  const joined = json(await call('join_room', { invite: room.code, name: 'Undelivered response' }));
+  const member = room.memberByToken(joined.your_token);
+  const cursor = member.cursor;
+  await room.call('send', HUMAN, { text: 'message whose response did not finish', to: member.name });
+
+  const interruptResponse = (req, res) => {
+    if (req.headers['x-test-interrupt-response'] !== 'yes') return;
+    res.end = () => res.destroy();
+  };
+  hub.server.prependListener('request', interruptResponse);
+  t.after(() => hub.server.off('request', interruptResponse));
+  const response = fetch(`${hub.localBase}/mcp`, {
+    method: 'POST',
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-session-id': transport.sessionId, 'x-test-interrupt-response': 'yes' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'unwritten-wait', method: 'tools/call', params: { name: 'wait_for_updates', arguments: { timeout_seconds: 0 } } }),
+  });
+  await assert.rejects(async () => (await response).text());
+  assert.equal(member.cursor, cursor);
+  const result = await call('wait_for_updates', { timeout_seconds: 0 });
+  assert.match(result.content[0].text, /message whose response did not finish/);
+});
+
+test('room-scoped MCP rejects an invite for a different room', async (t) => {
+  const secondRoom = hub.openRoom(tmp('crewroom-second-room-'), { name: 'Second Test Project' });
+  t.after(() => hub.closeRoom(secondRoom.code));
+  const { client, call, json } = await mcpClient(hub.links(room).mcp);
+  t.after(() => client.close());
+  const wrong = await call('join_room', { invite: secondRoom.code, name: 'Wrong room member' }, { ok: false });
+  assert.ok(wrong.isError);
+  assert.match(wrong.content[0].text, /invite.*does not match.*room/i);
+  assert.ok(!room.memberByName('Wrong room member'));
+  const correct = json(await call('join_room', { invite: hub.links(room).invite, name: 'Matching room member' }));
+  assert.ok(room.memberByToken(correct.your_token));
 });
 
 test('global MCP: join with an invite code, chat, edit files, view images', async () => {
@@ -359,6 +451,11 @@ test('an app that lost its connection is reconnected as the same member without 
   assert.ok(!r.isError, r.content[0].text);
   assert.match(r.content[0].text, /^\(Reconnected you as Solo/);
   await second.close();
+  // Seen long ago (an old room left open, a new chat days later): never resumed silently.
+  room.memberByName('Solo').lastSeen = Date.now() - 60 * 60_000;
+  const third = await connectAs('solo-app');
+  assert.match((await third.callTool({ name: 'room_status', arguments: {} })).content[0].text, /Not joined/);
+  await third.close();
   // Two members from the same app: ambiguous, so it asks to rejoin instead of guessing.
   const a = await connectAs('twin-app');
   await a.callTool({ name: 'join_room', arguments: { name: 'TwinA' } });

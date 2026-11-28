@@ -85,7 +85,7 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom brief | lead <Name> | pause | resume  --as Claude      (lead only)
   crewroom pause | resume --as Claude --name Codex ["reason"]      (lead: pause or resume one AI)
   crewroom halt --as Claude --name Codex ["reason"]                (lead: stop it, free its files, reopen its tasks)
-  Options: --as <Name> (saved by join), --token, --url <invite link> to use another room.
+  Options: --as <Name> (saved by join), --token, --room <code> or --url <invite link> to use another room.
 
 ADVANCED
   crewroom hub [--port 7777] [--host 127.0.0.1] [--public-url URL]   run the hub in the foreground
@@ -115,8 +115,15 @@ async function roomConnection(flags) {
     if (!m) die('--url must be an invite link like http://127.0.0.1:7777/r/ABCD-EFGH-JKLM/join');
     return { base: `${m[1]}/r/${normalizeCode(m[2])}`, code: normalizeCode(m[2]) };
   }
+  // An explicit room, so a command run from another folder never lands in that folder's room.
+  if (flags.room) {
+    const code = normalizeCode(flags.room);
+    if (!code) die('--room must be a room code like ABCD-EFGH-JKLM.');
+    const hub = await ensureHub();
+    return { base: `http://127.0.0.1:${hub.port}/r/${code}`, code, hub };
+  }
   const root = findProjectRoot();
-  if (!root) die('No room in this folder. Run "crewroom start" here first, or pass --url <invite link>.');
+  if (!root) die('No room in this folder. Run "crewroom start" here first, or pass --room <code> (or --url <invite link>).');
   const hub = await ensureHub();
   const links = await hubApi(hub, 'rooms', { projectRoot: root });
   return { base: `http://127.0.0.1:${hub.port}/r/${links.code}`, code: links.code, root, hub, links };
@@ -346,7 +353,7 @@ async function cmdUpdate(flags) {
     // The new version re-adds Crewroom to your apps (settings can change between versions).
     const { spawn } = await import('node:child_process');
     await new Promise((resolve) => {
-      const child = spawn(process.platform === 'win32' ? 'crewroom.cmd' : 'crewroom', ['connect'], { stdio: 'inherit', shell: process.platform === 'win32' });
+      const child = spawn(process.platform === 'win32' ? 'crewroom.cmd' : 'crewroom', ['connect'], { stdio: 'inherit', shell: process.platform === 'win32', windowsHide: true });
       child.on('exit', resolve);
       child.on('error', resolve);
     });

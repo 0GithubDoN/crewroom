@@ -10,10 +10,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RoomError, RULES } from './room.js';
+import { RoomError } from './room.js';
 import { normalizeCode, VERSION, IMAGE_EXTS, writeJson, identityPath } from './util.js';
-import { formatWait, compactJson } from './format.js';
+import { formatWait, formatMessage, compactJson } from './format.js';
 
+// A connection blip, not a new conversation: how recently a member must have been seen to be resumed without join_room.
+const RESUME_WINDOW_MS = 10 * 60_000;
 const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
@@ -27,11 +29,11 @@ export function createMcpServer(ctx) {
   const server = new McpServer(
     { name: 'crewroom', version: VERSION },
     {
+      // Kept to a short primer: some apps repeat this text in every tool description, so the
+      // full room rules come once, in the join_room result, instead.
       instructions: [
         'Crewroom is a team room: several AI assistants from different apps work on one project together while their human watches a live dashboard.',
-        'When the user gives you a Crewroom invite link or code (like ABCD-EFGH-JKLM), call join_room. Then loop: wait_for_updates -> act with your own tools -> report -> wait_for_updates.',
-        'Split work: hand tasks to teammates (ask_member, to "auto:<skill>" picks a free one) instead of doing everything yourself. Keep messages short.',
-        ...RULES,
+        'When the user gives you a Crewroom invite link or code (like ABCD-EFGH-JKLM), call join_room and follow the rules it returns. Then loop: wait_for_updates -> act with your own tools -> report -> wait_for_updates.',
       ].join('\n'),
     },
   );
@@ -39,15 +41,19 @@ export function createMcpServer(ctx) {
   const who = () => {
     let found = ctx.token && hub.findMember(ctx.token);
     // The app restarted its connection (new process, hub update, expired session): if exactly
-    // one member came from this app, it is this one coming back, so carry on without a rejoin.
+    // one member came from this app and was in the room moments ago, it is this one coming back,
+    // so carry on without a rejoin. Only recent ones: rooms stay open for days, and an old member
+    // of another project's room must not silently capture a new chat (it then never gets the
+    // messages of the room it was meant to be in).
     if (!found && !ctx.token) {
       const app = server.server.getClientVersion?.()?.name;
       const rooms = ctx.roomCode ? [hub.room(ctx.roomCode)].filter(Boolean) : hub.listRooms();
-      const matches = app ? rooms.flatMap((room) => Object.values(room.s.members).filter((m) => m.client?.name === app).map((member) => ({ room, member }))) : [];
+      const recent = (m) => Date.now() - (m.lastSeen || 0) < RESUME_WINDOW_MS;
+      const matches = app ? rooms.flatMap((room) => Object.values(room.s.members).filter((m) => m.client?.name === app && recent(m)).map((member) => ({ room, member }))) : [];
       if (matches.length === 1) {
         found = matches[0];
         ctx.token = found.member.token;
-        ctx.resumed = `(Reconnected you as ${found.member.name} in room "${found.room.s.name}".) `;
+        ctx.resumed = `(Reconnected you as ${found.member.name} in room "${found.room.s.name}" (${found.room.projectRoot}). Wrong room? Call join_room with the right invite.) `;
       }
     }
     if (!found) throw new RoomError('Not joined (or the connection was reset). Call join_room again; pass your token to come back as the same member.', 401);
@@ -108,13 +114,18 @@ export function createMcpServer(ctx) {
     WRITE,
     async (args) => {
       try {
-        let room = null;
-        if (args.token) room = hub.findMember(args.token)?.room || null;
-        if (!room && ctx.roomCode) room = hub.room(ctx.roomCode);
-        if (!room && args.invite) {
-          const code = normalizeCode(args.invite);
-          if (!code) throw new RoomError('That does not look like a Crewroom invite code (ABCD-EFGH-JKLM, or a link containing /r/ABCD-EFGH-JKLM).');
-          room = hub.room(code);
+        const inviteCode = args.invite ? normalizeCode(args.invite) : null;
+        if (args.invite && !inviteCode) throw new RoomError('That does not look like a Crewroom invite code (ABCD-EFGH-JKLM, or a link containing /r/ABCD-EFGH-JKLM).');
+        if (ctx.roomCode && inviteCode && ctx.roomCode !== inviteCode) {
+          throw new RoomError('The invite does not match this MCP room. Use the MCP endpoint from that invite, or use the local Crewroom connector.');
+        }
+        const expectedCode = ctx.roomCode || inviteCode;
+        let room = args.token ? hub.findMember(args.token)?.room : null;
+        if (room && expectedCode && room.code !== expectedCode) {
+          throw new RoomError('The rejoin token belongs to a different room. Use the token for this room or join with the invite.');
+        }
+        if (!room && expectedCode) {
+          room = hub.room(expectedCode);
           if (!room) throw new RoomError('No room with that code is open on this computer. Ask the human to run "crewroom start" in the project folder (or check the code).', 404);
         }
         if (!room) {
@@ -154,7 +165,7 @@ export function createMcpServer(ctx) {
     // Public links go through a tunnel that drops requests after ~100s, so keep those waits shorter.
     act('wait', (a, extra) => {
       const seconds = a.timeout_seconds ?? defaultWait;
-      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), signal: extra?.signal };
+      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), signal: extra?.signal, delivery: ctx.waitDelivery?.() };
     }, formatWait),
   );
 
@@ -173,7 +184,9 @@ export function createMcpServer(ctx) {
     'Earlier messages, or one message in full with seq.',
     { seq: z.number().optional(), limit: z.number().optional(), before_seq: z.number().optional(), from: z.string().optional() },
     RO,
-    act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a])),
+    // Same compact lines as wait_for_updates instead of JSON (no keys or escaped newlines per message).
+    act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a]), undefined,
+      (r) => (r.message ? formatMessage(r.message) : r.messages.length ? r.messages.map(formatMessage).join('\n') : 'No messages.')),
   );
 
   // ---------------- teamwork ----------------
