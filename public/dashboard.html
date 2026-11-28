@@ -406,11 +406,22 @@
     border-color: transparent; background: var(--surface); color: var(--text-3);
   }
   .seat:hover .seat-more, .seat:focus-within .seat-more { opacity: 1; border-color: var(--border); }
-  .seat-unread {
-    position: absolute; top: 3px; left: 4px; font-size: 10.5px; font-weight: 700;
-    padding: 0 5px; border-radius: var(--r-pill); background: var(--warn-soft);
+  .seat-missed {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 10.5px; font-weight: 700; line-height: 1.3;
+    padding: 0 6px; border-radius: var(--r-pill); background: var(--warn-soft);
     border: 1px solid var(--warn-border); color: var(--warn);
+    white-space: nowrap;
   }
+  .wake-ic {
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: none; cursor: help;
+  }
+  .wake-svg { width: 12px; height: 12px; }
+  .wake-ic.wake-live { color: var(--ok); }
+  .wake-ic.wake-background { color: var(--accent-text); }
+  .wake-ic.wake-manual { color: var(--warn); }
+  .seat.offline .wake-ic.wake-manual, .mob-seat.offline .wake-ic.wake-manual { color: var(--text-3); }
   .av-ring { position: relative; width: 58px; height: 58px; display: grid; place-items: center; flex: none; }
   .ring-svg { position: absolute; inset: 0; width: 58px; height: 58px; transform: rotate(-90deg); }
   .ring-track { fill: none; stroke: var(--ring-track); stroke-width: 3; }
@@ -763,6 +774,13 @@
     padding: 1px 2px;
   }
   #text:focus-visible { box-shadow: none; }
+  .wake-hint {
+    display: none; align-items: center; gap: 6px;
+    font-size: 11.5px; line-height: 1.35; color: var(--text-2);
+    padding: 1px 2px 0;
+  }
+  .wake-hint.on { display: flex; }
+  .wake-hint .wake-svg { color: var(--warn); flex: none; }
   .composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .at-chips { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; }
   .at-chip {
@@ -1152,6 +1170,7 @@
         <form class="composer" id="composer">
           <div class="tray" id="tray"></div>
           <textarea id="text" rows="1" placeholder="Message the crew…"></textarea>
+          <div class="wake-hint" id="wakeHint" role="status" aria-live="polite"></div>
           <div class="composer-bar">
             <select id="to" aria-label="Send to"><option value="">Everyone</option></select>
             <div class="at-chips hide-sm" id="atChips"></div>
@@ -1406,6 +1425,69 @@ const ICON_PAUSE = '<svg class="svg-ic" viewBox="0 0 24 24"><rect x="6" y="4" wi
 const ICON_PLAY = '<svg class="svg-ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 const ICON_CHAIR = '<svg class="svg-ic" style="width:20px;height:20px" viewBox="0 0 24 24"><path d="M7 18v-5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v5M5 13h14M9 11V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v5"/></svg>';
 const ICON_EARS = '<svg class="svg-ic" style="width:11px;height:11px" viewBox="0 0 24 24"><path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/></svg>';
+const WAKE_TIP = {
+  live: 'listening now, gets messages instantly',
+  background: 'wakes on new messages',
+  manual: "won't wake by itself: nudge it",
+};
+const WAKE_ICON = {
+  live: '<svg class="svg-ic wake-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/></svg>',
+  background: '<svg class="svg-ic wake-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  manual: '<svg class="svg-ic wake-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.73 21a2 2 0 0 1-3.46 0M18.63 13A17.9 17.9 0 0 1 18 8a6 6 0 0 0-9.33-5M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14M1 1l22 22"/></svg>',
+};
+function wakeOf(m) {
+  if (m?.wakeable === 'live' || m?.wakeable === 'background' || m?.wakeable === 'manual') return m.wakeable;
+  return m?.status === 'listening' ? 'live' : 'manual';
+}
+function wakeTooltip(m) {
+  const w = wakeOf(m);
+  const parts = [WAKE_TIP[w]];
+  if (m?.deliveredAt) parts.push(`last delivered ${ago(m.deliveredAt)}`);
+  else if (m?.lastAckSeq > 0) parts.push(`acked #${m.lastAckSeq}`);
+  return parts.join(' · ');
+}
+function wakeIconHtml(m) {
+  const w = wakeOf(m);
+  return `<span class="wake-ic wake-${w}" data-wake="${w}" title="${esc(wakeTooltip(m))}" aria-label="${esc(WAKE_TIP[w])}">${WAKE_ICON[w]}</span>`;
+}
+function msgConcernsMember(msg, m) {
+  if (!msg || msg.deleted || msg.quiet || msg.from === m.name) return false;
+  if (msg.to === m.name) return true;
+  if (msg.to && msg.to !== 'everyone') return false;
+  if (msg.kind === 'system') return false;
+  if (m.listen === 'all') return true;
+  if (msg.fromId === 'human') return true;
+  const txt = String(msg.text || '');
+  const low = m.name.toLowerCase();
+  for (const mm of txt.matchAll(/@([\w.-]+)/g)) {
+    const t = mm[1].toLowerCase();
+    if (t === low || t === 'everyone' || t === 'all') return true;
+  }
+  return false;
+}
+function missedCount(m) {
+  const serverUnread = typeof m?.unread === 'number' ? Math.max(0, m.unread) : 0;
+  if (typeof m?.lastAckSeq === 'number' && m.lastAckSeq > 0) {
+    let ackGap = 0;
+    for (let i = messages.length - 1; i >= 0 && ackGap < 99; i--) {
+      const msg = messages[i];
+      if (msg.seq <= m.lastAckSeq) break;
+      if (msgConcernsMember(msg, m)) ackGap++;
+    }
+    const coversAck = !messages.length || messages[0].seq <= m.lastAckSeq + 1;
+    return Math.min(99, coversAck ? ackGap : Math.max(ackGap, serverUnread));
+  }
+  return Math.min(99, serverUnread);
+}
+function missedBadgeHtml(m) {
+  if (wakeOf(m) === 'live') return '';
+  const n = missedCount(m);
+  if (!n) return '';
+  const tipParts = [`${n} missed message${n === 1 ? '' : 's'}`];
+  if (m?.lastAckSeq > 0) tipParts.push(`since #${m.lastAckSeq}`);
+  if (m?.deliveredAt) tipParts.push(`last delivered ${ago(m.deliveredAt)}`);
+  return `<span class="seat-missed" data-missed="${n}" title="${esc(tipParts.join(' · '))}">missed ${n}</span>`;
+}
 
 const htmlCache = new Map();
 function setHtml(el, html) {
@@ -1699,12 +1781,13 @@ function seatHtml(m) {
     ? `<div class="empty-chair" title="Offline — empty chair">${ICON_CHAIR}</div>`
     : `${usageRingSvg(m)}<div class="av-core" style="background:${m.avatar ? 'var(--surface-2)' : colorOf(m.name)}">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(initials(m.name))}</div>${m.status === 'working' ? '<div class="pulse-ring"></div>' : ''}${m.status === 'listening' ? `<span class="seat-badge" title="listening">${ICON_EARS}</span>` : m.status === 'working' ? '<span class="seat-badge" title="working">⚡</span>' : ''}`;
   const modelLine = usageShortText(m);
+  const missed = missedBadgeHtml(m);
   return `<div class="seat ${m.status}${m.paused ? ' is-paused' : ''}" data-seat="${esc(m.name)}" title="Click to @${esc(m.name)} · Drag a task here to reassign">
-    ${m.unread && !['listening', 'working', 'offline'].includes(m.status) ? `<span class="seat-unread" title="${m.unread} unread messages waiting">${m.unread} unread</span>` : ''}
     <button class="seat-more" type="button" data-open-member="${esc(m.name)}" title="Member details &amp; controls">⋯</button>
     <div class="av-ring">${avInner}</div>
     <div class="seat-name" style="color:${m.status === 'offline' ? 'var(--text-3)' : colorOf(m.name)}"><span>${esc(m.name)}</span>${m.role === 'lead' ? '<span class="lead-tag">Lead</span>' : ''}</div>
-    <div class="seat-state">${stateTxt}</div>
+    <div class="seat-state">${wakeIconHtml(m)}<span>${stateTxt}</span></div>
+    ${missed}
     ${modelLine ? `<div class="seat-model" title="${esc(modelLine)}">${esc(modelLine)}</div>` : ''}
     ${m.status !== 'offline' && doing ? `<div class="seat-act" title="${esc(doing)}">${esc(doing)}</div>` : ''}
   </div>`;
@@ -1796,15 +1879,17 @@ function renderTable(members, activeTasks, finishedTasks) {
   const mobHtml = members.length ? members.map((m) => {
     const mt = activeTasks.filter((t) => (t.owner || t.assigned_to) === m.name);
     const sub = usageShortText(m) || (STATE_LABEL[m.status] || m.status);
+    const missed = missedBadgeHtml(m);
     return `<div class="mob-seat ${m.status}" data-seat="${esc(m.name)}">
       <div class="mob-seat-top">
         <div class="av-ring">${m.status === 'offline' ? `<div class="empty-chair" style="width:32px;height:32px">${ICON_CHAIR}</div>` : `${usageRingSvg(m)}<div class="av-core" style="background:${m.avatar ? 'var(--surface-2)' : colorOf(m.name)}">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(initials(m.name))}</div>`}</div>
         <div style="min-width:0;flex:1">
           <div style="font-weight:700;font-size:13px;color:${m.status === 'offline' ? 'var(--text-3)' : colorOf(m.name)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name)}</div>
-          <div style="font-size:11px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(STATE_LABEL[m.status] || m.status)}${m.usage?.contextPct != null ? ` · ${Math.round(m.usage.contextPct)}%` : m.usage?.contextTokens ? ` · ${ktok(m.usage.contextTokens)}` : ''}</div>
+          <div style="font-size:11px;color:var(--text-3);display:flex;align-items:center;gap:4px;overflow:hidden"><span style="flex:none">${wakeIconHtml(m)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(STATE_LABEL[m.status] || m.status)}${m.usage?.contextPct != null ? ` · ${Math.round(m.usage.contextPct)}%` : m.usage?.contextTokens ? ` · ${ktok(m.usage.contextTokens)}` : ''}</span></div>
         </div>
         <button class="small ghost" style="padding:2px 5px" data-open-member="${esc(m.name)}" title="Details">⋯</button>
       </div>
+      ${missed ? `<div>${missed}</div>` : ''}
       ${mt.length ? mt.slice(0, 2).map(tableTaskCardHtml).join('') : `<div style="font-size:11.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.activity || sub)}</div>`}
     </div>`;
   }).join('') : '<div class="empty" style="width:100%">No AI yet — tap Invite to bring one in.</div>';
@@ -2184,7 +2269,7 @@ function memberCard(m) {
   return `<div class="member ${m.status} ${m.paused ? 'is-paused' : ''} ${openMembers.has(m.name) ? 'open' : ''}" data-member="${esc(m.name)}">
     <div class="top">${avatar(m.name, m.status)}
       <div style="min-width:0;flex:1"><div class="name" style="color:${colorOf(m.name)}">${esc(m.name)}${m.role === 'lead' ? '<span class="badge">lead</span>' : ''}${m.agent ? '<span class="api-badge">always on</span>' : ''}${m.rank && (m.rank.manual || (m.rank.title !== 'New' && m.role !== 'lead')) ? `<span class="rank" title="${esc(rankTip(m.rank))}">${m.rank.title}</span>` : ''}${m.paused ? `<span class="badge paused">${m.paused.stopped ? 'stopped' : 'paused'}</span>` : ''}</div>
-      <div class="state">${STATE_LABEL[m.status] || m.status}${['idle', 'offline', 'away'].includes(m.status) ? ` · <span data-ago="${m.lastSeen || ''}"></span>` : ''} · ${esc(m.app)}</div></div>
+      <div class="state" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">${wakeIconHtml(m)}<span>${STATE_LABEL[m.status] || m.status}${['idle', 'offline', 'away'].includes(m.status) ? ` · <span data-ago="${m.lastSeen || ''}"></span>` : ''} · ${esc(m.app)}</span>${missedBadgeHtml(m)}</div></div>
       <button class="ghost small" data-toggle="${esc(m.name)}" title="Details">${openMembers.has(m.name) ? '▴' : '▾'}</button>
     </div>
     <div class="model">${m.model ? `<b>${esc(m.model)}</b><span class="src ${m.source === 'logs' ? 'logs' : ''}">${m.source === 'logs' ? 'logs' : 'self'}</span>` : '<span class="faint">Model unknown</span>'}</div>
@@ -2198,7 +2283,7 @@ function memberCard(m) {
       </div>
       <div>${u ? `${esc(u.source)}${u.tokensIn ? ` · ${ktok(u.tokensIn)} in / ${ktok(u.tokensOut)} out` : ''}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}${u.note ? ` · ${esc(u.note)}` : ''}` : 'App does not expose local usage logs.'}</div>
       ${m.agent ? `<div style="margin-top:4px">API: ${esc(m.agent.provider)} · ${esc(m.agent.model)} · ${m.agent.calls} call${m.agent.calls === 1 ? '' : 's'}</div>` : ''}
-      <div style="margin-top:4px">${m.traffic.tokensSaved ? `Saved ≈ ${ktok(m.traffic.tokensSaved)} tok · ` : ''}${m.hasCheckpoint ? 'checkpoint saved' : 'no checkpoint'} · ${esc(m.via || '')} · seen <span data-ago="${m.lastSeen || ''}"></span></div>
+      <div style="margin-top:4px">${m.traffic.tokensSaved ? `Saved ≈ ${ktok(m.traffic.tokensSaved)} tok · ` : ''}${m.hasCheckpoint ? 'checkpoint saved' : 'no checkpoint'} · ${esc(m.via || '')} · seen <span data-ago="${m.lastSeen || ''}"></span>${m.deliveredAt ? ` · delivered #${m.lastAckSeq || 0} (<span data-ago="${m.deliveredAt}"></span>)` : ''}</div>
       ${m.capabilities?.length ? `<div class="caps">${m.capabilities.map((c) => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : ''}
       ${m.rank ? `<div style="margin-top:5px">${esc(rankTip(m.rank))}</div>` : ''}
       <div class="row"><span>Rank</span><select class="small" data-rank="${esc(m.name)}">${['auto', 'senior', 'mid', 'junior', 'trainee'].map((r) => `<option value="${r}" ${(m.rank?.manual ? m.rank.title.toLowerCase() : 'auto') === r ? 'selected' : ''}>${r === 'auto' ? `earned (${m.rank?.manual ? 'auto' : m.rank?.title || '—'})` : r}</option>`).join('')}</select></div>
@@ -2356,6 +2441,7 @@ function render() {
   $('dlgPublicMcp').value = s.links.public_mcp || '';
   refreshTimes();
   redrawActiveArc();
+  updateComposerWakeHint();
 }
 
 // ---------------- Actions & Interactions ----------------
@@ -2378,8 +2464,41 @@ $('composer').addEventListener('submit', async (e) => {
   renderTray();
   $('text').value = '';
   autoGrow();
+  updateComposerWakeHint();
   warnNotListening(text, to);
 });
+function updateComposerWakeHint() {
+  const el = $('wakeHint');
+  if (!el || !state) return;
+  const targets = new Map();
+  const toVal = $('to')?.value || '';
+  if (toVal) {
+    const m = memberByName(toVal);
+    if (m) targets.set(m.name, m);
+  }
+  const text = $('text')?.value || '';
+  for (const mm of text.matchAll(/(^|\s)@([\w.-]+)/g)) {
+    const tok = mm[2].toLowerCase();
+    if (tok === 'everyone' || tok === 'all') {
+      for (const m of state.members) targets.set(m.name, m);
+    } else {
+      const m = state.members.find((x) => x.name.toLowerCase() === tok);
+      if (m) targets.set(m.name, m);
+    }
+  }
+  const manual = [...targets.values()].filter((m) => wakeOf(m) === 'manual');
+  if (!manual.length) {
+    el.classList.remove('on');
+    el.innerHTML = '';
+    return;
+  }
+  const names = manual.map((m) => m.name);
+  const msg = names.length === 1
+    ? `${names[0]} won't wake by itself; nudge it in its app`
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} won't wake by themselves; nudge them in their apps`;
+  el.innerHTML = `${WAKE_ICON.manual}<span>${esc(msg)}</span>`;
+  el.classList.add('on');
+}
 function warnNotListening(text, to) {
   const names = new Set(to ? [to] : []);
   for (const mm of text.matchAll(/@([\w.-]+)/g)) {
@@ -2463,9 +2582,12 @@ function insertMention(name) {
   t.setSelectionRange(caret, caret);
   $('mentionPop').classList.remove('on');
   autoGrow();
+  updateComposerWakeHint();
 }
 $('text').addEventListener('input', updateMentionPop);
+$('text').addEventListener('input', updateComposerWakeHint);
 $('text').addEventListener('click', updateMentionPop);
+$('to').addEventListener('change', updateComposerWakeHint);
 $('mentionPop').addEventListener('mousedown', (e) => { const d = e.target.closest('[data-pick]'); if (d) { e.preventDefault(); insertMention(d.dataset.pick); } });
 $('text').addEventListener('keydown', (e) => {
   if ($('mentionPop').classList.contains('on') && mentionItems.length) {
@@ -2707,7 +2829,7 @@ document.addEventListener('click', async (e) => {
     editText('Edit memory', `${e2.id} · by ${e2.by}`, e2.text, (v) => v.trim() && act('edit_memory', { id: e2.id, text: v.trim() }));
   }
   if (b.dataset.mention) { setMobileTab('briefing'); insertMention(b.dataset.mention); }
-  if (b.dataset.dm) { setMobileTab('briefing'); $('to').value = b.dataset.dm; $('text').focus(); }
+  if (b.dataset.dm) { setMobileTab('briefing'); $('to').value = b.dataset.dm; updateComposerWakeHint(); $('text').focus(); }
   if (b.dataset.fresh) openFresh(b.dataset.fresh);
   if (b.dataset.diff) openDiff(b.dataset.diff);
   if (b.dataset.unpend !== undefined) { pending.splice(Number(b.dataset.unpend), 1); renderTray(); return; }
