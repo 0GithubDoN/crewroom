@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crewroom — Direction C: Crew Table</title>
+<style>
+  /* Direction C: "Crew Table" — Spatial room-first studio, strictly flat, ZERO gradients */
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --floor: #F3F2EE;
+    --floor-dot: #DFDDD6;
+    --table: #FFFFFF;
+    --table-inner: #FAF9F6;
+    --table-border: #D9D5CC;
+    --surface: #FFFFFF;
+    --surface-2: #F0EFEA;
+    --surface-3: #E6E4DC;
+    --border: #E2DFD7;
+    --border-strong: #C9C4B8;
+    --text: #161513;
+    --text-2: #57544E;
+    --text-3: #87827A;
+    --accent: #2563EB;
+    --accent-hover: #1D4ED8;
+    --accent-soft: #EFF6FF;
+    --accent-border: #BFDBFE;
+    --accent-text: #1D4ED8;
+    --ok: #15803D;
+    --ok-soft: #ECFDF5;
+    --ok-border: #A7F3D0;
+    --warn: #B45309;
+    --warn-soft: #FFFBEB;
+    --warn-border: #FCD34D;
+    --bad: #DC2626;
+    --arc-stroke: #2563EB;
+    --ring-track: #E5E2DA;
+    --human-bg: #EFF6FF;
+    --human-border: #BFDBFE;
+    --c-claude: #D97706;
+    --c-codex: #0D9488;
+    --c-gemini: #2563EB;
+    --c-chatgpt: #7C3AED;
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 18px;
+    --r-pill: 999px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --floor: #0B0C0F;
+    --floor-dot: #1C1F27;
+    --table: #13151B;
+    --table-inner: #171A22;
+    --table-border: #2B303E;
+    --surface: #13151B;
+    --surface-2: #1B1E27;
+    --surface-3: #252A36;
+    --border: #252A36;
+    --border-strong: #3A4152;
+    --text: #F4F5F7;
+    --text-2: #A2A8B6;
+    --text-3: #6D7484;
+    --accent: #3B82F6;
+    --accent-hover: #2563EB;
+    --accent-soft: #172554;
+    --accent-border: #1E40AF;
+    --accent-text: #60A5FA;
+    --ok: #22C55E;
+    --ok-soft: #062917;
+    --ok-border: #14532D;
+    --warn: #F59E0B;
+    --warn-soft: #271B07;
+    --warn-border: #78350F;
+    --bad: #F87171;
+    --arc-stroke: #60A5FA;
+    --ring-track: #262B38;
+    --human-bg: #162138;
+    --human-border: #273D69;
+    --c-claude: #F59E0B;
+    --c-codex: #2DD4BF;
+    --c-gemini: #60A5FA;
+    --c-chatgpt: #A78BFA;
+  }
+
+  * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--floor);
+    color: var(--text);
+    font: 13.5px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  button, input { font: inherit; color: inherit; }
+  button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-sm);
+    padding: 5px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: background-color .14s, border-color .14s, transform .12s;
+  }
+  button:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.icon-btn { width: 32px; height: 32px; padding: 0; }
+  .svg-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .spacer { flex: 1; min-width: 0; }
+
+  /* Motion (all flat, zero gradients, prefers-reduced-motion respected) */
+  @keyframes pulseRing { 0% { transform: scale(1); opacity: .75; } 100% { transform: scale(1.28); opacity: 0; } }
+  @keyframes arcDraw { from { stroke-dashoffset: 340; } to { stroke-dashoffset: 0; } }
+  @keyframes floatEmoji { 0% { transform: translate(-50%, 0) scale(.7); opacity: 0; } 20% { opacity: 1; transform: translate(-50%, -10px) scale(1.15); } 100% { transform: translate(-50%, -46px) scale(.95); opacity: 0; } }
+  @keyframes pop { 0% { transform: scale(.88); } 55% { transform: scale(1.14); } 100% { transform: scale(1); } }
+  @keyframes calmDot { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  @keyframes slideShip { 0% { transform: scale(1); opacity: 1; } 50% { transform: scale(.92); opacity: .8; } 100% { transform: scale(.7); opacity: 0; } }
+  @keyframes mobileBridge { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  /* Header */
+  header {
+    height: 48px; flex: none; display: flex; align-items: center; gap: 8px;
+    padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+    z-index: 6;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14.5px; letter-spacing: -.02em; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--surface);
+    display: grid; place-items: center;
+  }
+  .live-tag {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px;
+    border-radius: var(--r-pill); background: var(--ok-soft); border: 1px solid var(--ok-border);
+    color: var(--ok); font-size: 11.5px; font-weight: 700;
+  }
+  .live-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); animation: calmDot 2s infinite; }
+  .talk-pill {
+    border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text);
+  }
+  .talk-pill .cnt {
+    background: var(--accent); color: #fff; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill);
+  }
+
+  /* Workspace Shell (Table + Briefing + optional Side Sheet) */
+  .shell { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+  .main-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+  /* ==================== 1. THE TABLE (top ~42% on desktop) ==================== */
+  .table-zone {
+    flex: 0 0 43%; min-height: 310px; max-height: 390px;
+    position: relative; padding: 14px 20px 10px;
+    border-bottom: 1px solid var(--border);
+    background-color: var(--floor);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  /* Subtle flat studio grid lines via repeating-linear? NO gradients! Use crisp SVG dot pattern instead */
+  .floor-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: .75; }
+
+  .table-stage {
+    position: relative; width: 100%; max-width: 1140px; height: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr 1fr;
+    grid-template-rows: auto 1fr auto;
+    align-items: center; justify-items: center;
+  }
+  /* The physical flat rounded-rect table in the middle */
+  .table-surface {
+    position: absolute;
+    left: 6%; right: 6%; top: 50px; bottom: 34px;
+    background: var(--table);
+    border: 2px solid var(--table-border);
+    border-radius: 44px;
+    pointer-events: none;
+  }
+  .table-surface::after {
+    content: ""; position: absolute; inset: 9px;
+    border: 1px solid var(--border); border-radius: 36px;
+    background: var(--table-inner);
+  }
+
+  /* Visual Team Talk Arcs SVG Layer */
+  .arc-layer {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 4; overflow: visible;
+  }
+  .arc-hit {
+    fill: none; stroke: transparent; stroke-width: 18; cursor: pointer; pointer-events: stroke;
+  }
+  .arc-line {
+    fill: none; stroke: var(--arc-stroke); stroke-width: 2.25; stroke-linecap: round;
+    stroke-dasharray: 340; animation: arcDraw .75s ease-out forwards;
+    pointer-events: none;
+  }
+  .arc-node { fill: var(--arc-stroke); }
+  .arc-bubble {
+    position: absolute; z-index: 6; transform: translate(-50%, -50%);
+    background: var(--surface); border: 1.5px solid var(--accent);
+    border-radius: var(--r-pill); padding: 4px 11px; font-size: 11.5px; font-weight: 600;
+    color: var(--text); white-space: nowrap; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: opacity .35s, transform .2s;
+  }
+  .arc-bubble:hover { background: var(--accent-soft); }
+  .arc-bubble .pair { color: var(--accent-text); font-weight: 800; }
+
+  /* Seats around the table */
+  .seat {
+    position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center;
+    gap: 3px; cursor: pointer; padding: 4px 8px; border-radius: var(--r-md);
+    transition: background-color .14s;
+  }
+  .seat:hover { background: var(--surface-2); }
+  .seat.drop-over { background: var(--accent-soft); outline: 2px dashed var(--accent); }
+  .seat.top { grid-row: 1; align-self: start; }
+  .seat.idle { opacity: .66; }
+  .seat.offline { opacity: .55; cursor: default; }
+
+  /* Avatar + thin SVG usage arc (NO bars) */
+  .av-ring { position: relative; width: 54px; height: 54px; display: grid; place-items: center; }
+  .ring-svg { position: absolute; inset: 0; width: 54px; height: 54px; transform: rotate(-90deg); }
+  .ring-track { fill: none; stroke: var(--ring-track); stroke-width: 3; }
+  .ring-ctx { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+  .ring-use { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; }
+  .ring-use.warn { stroke: var(--warn); }
+  .seat.working .pulse-ring {
+    position: absolute; inset: -3px; border-radius: 50%;
+    border: 2px solid var(--accent); pointer-events: none;
+    animation: pulseRing 2.1s ease-out infinite;
+  }
+  .av-core {
+    width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+    border: 1px solid var(--border); background: var(--surface-2); position: relative; z-index: 1;
+  }
+  .empty-chair {
+    width: 44px; height: 44px; border-radius: 50%; border: 2px dashed var(--border-strong);
+    display: grid; place-items: center; color: var(--text-3); background: var(--floor);
+  }
+  .seat-badge {
+    position: absolute; right: 1px; bottom: 1px; z-index: 2;
+    width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--floor);
+    display: grid; place-items: center; font-size: 9px; background: var(--surface-2);
+  }
+  .seat.working .seat-badge { background: var(--accent); color: #fff; }
+  .seat.listening .seat-badge { background: var(--ok); color: #fff; }
+  .seat-name { font-weight: 800; font-size: 12.5px; display: inline-flex; align-items: center; gap: 4px; }
+  .seat-model { font-size: 10.5px; color: var(--text-3); font-weight: 500; }
+  .seat-act {
+    font-size: 11px; color: var(--text-2); max-width: 165px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .lead-dot {
+    font-size: 9.5px; font-weight: 800; padding: 0 5px; border-radius: 4px;
+    background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);
+  }
+  .float-rx {
+    position: absolute; left: 50%; top: 0; font-size: 20px; pointer-events: none; z-index: 20;
+    animation: floatEmoji 1.35s ease-out forwards;
+  }
+
+  /* Tasks ON the table (in front of each owner's seat) + Center Shipped Pile */
+  .table-cards-row {
+    grid-row: 2; grid-column: 1 / -1; width: 84%; z-index: 3;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+    align-items: center; justify-items: center; padding-top: 34px;
+  }
+  .slot {
+    width: 100%; min-height: 76px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; padding: 4px;
+    border-radius: var(--r-md); transition: background-color .14s;
+  }
+  .slot.drop-over { background: var(--accent-soft); outline: 2px dashed var(--accent); }
+  .tcard {
+    width: 100%; max-width: 182px; padding: 7px 9px; border-radius: var(--r-sm);
+    background: var(--surface); border: 1px solid var(--border-strong);
+    cursor: grab; user-select: none; transition: transform .14s, border-color .14s;
+  }
+  .tcard:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .tcard:active { cursor: grabbing; }
+  .tcard.shipping { animation: slideShip .55s ease-in forwards; }
+  .tcard-h { display: flex; align-items: center; gap: 5px; font-size: 10.5px; margin-bottom: 3px; }
+  .tid { font-family: ui-monospace, monospace; font-weight: 800; color: var(--text-2); }
+  .tstate {
+    margin-left: auto; padding: 0 6px; border-radius: var(--r-pill); font-size: 10px; font-weight: 700;
+  }
+  .tstate.working { background: var(--accent-soft); color: var(--accent-text); }
+  .tstate.checking { background: var(--warn-soft); color: var(--warn); }
+  .tstate.assigned { background: var(--surface-2); color: var(--text-2); }
+  .tcard-t { font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Center Shipped Pile */
+  .shipped-pile {
+    position: relative; width: 164px; padding: 9px 11px; border-radius: var(--r-md);
+    background: var(--surface); border: 1.5px solid var(--ok-border);
+    cursor: pointer; text-align: left;
+    display: flex; flex-direction: column; align-items: stretch; gap: 2px; white-space: normal;
+  }
+  .shipped-pile::before, .shipped-pile::after {
+    content: ""; position: absolute; inset: 0; border-radius: var(--r-md);
+    border: 1px solid var(--border); background: var(--surface-2); z-index: -1;
+  }
+  .shipped-pile::before { transform: translate(4px, 4px); }
+  .shipped-pile::after { transform: translate(-3px, 2px); }
+  .shipped-pile.bump { animation: pop .35s ease; }
+  .sp-top { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; font-weight: 800; color: var(--ok); text-transform: uppercase; letter-spacing: .05em; }
+  .sp-cnt { background: var(--ok); color: #fff; padding: 0 6px; border-radius: var(--r-pill); font-size: 11px; }
+  .sp-card { margin-top: 4px; font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp-sub { font-size: 10.5px; color: var(--text-3); }
+
+  /* Human Seat (Near side, bottom center of table) */
+  .human-seat {
+    grid-row: 3; grid-column: 3; z-index: 5; position: relative;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 14px 5px 6px; border-radius: var(--r-pill);
+    background: var(--surface); border: 1.5px solid var(--border-strong);
+  }
+  .human-av {
+    width: 28px; height: 28px; border-radius: 50%; background: var(--text); color: var(--surface);
+    display: grid; place-items: center; font-weight: 800; font-size: 11px;
+  }
+  .table-hint {
+    grid-row: 3; grid-column: 1 / 3; justify-self: start; font-size: 11px; color: var(--text-3);
+    padding-left: 8px;
+  }
+  .demo-ctrl {
+    grid-row: 3; grid-column: 4 / 6; justify-self: end; display: flex; gap: 6px; padding-right: 8px;
+  }
+  .demo-ctrl button { padding: 3px 8px; font-size: 11px; color: var(--text-2); }
+
+  /* ==================== 4. BRIEFING (below the table) ==================== */
+  .briefing { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+  .brief-bar {
+    flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 22px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .brief-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); }
+  .seg { display: inline-flex; padding: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+  .seg button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; color: var(--text-2); border-radius: 6px; }
+  .seg button.active { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+
+  .feed {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 14px 22px;
+    display: flex; flex-direction: column; gap: 12px;
+    max-width: 920px; width: 100%; margin: 0 auto;
+  }
+  .card {
+    flex: none; padding: 11px 14px; border-radius: var(--r-md);
+    background: var(--floor); border: 1px solid var(--border);
+  }
+  .card.result { border-left: 3px solid var(--ok); }
+  .card.decision { border-left: 3px solid var(--accent); }
+  .card.human { background: var(--human-bg); border-color: var(--human-border); }
+  .card.hidden { display: none; }
+  .card-h { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 5px; }
+  .ktag {
+    font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 5px;
+    background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border);
+  }
+  .ktag.dec { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
+  .card-body { font-size: 13.5px; line-height: 1.5; }
+  .icon-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .icon-thumb { width: 40px; height: 40px; border-radius: 9px; background: #2563EB; display: grid; place-items: center; flex: none; }
+
+  /* Big tappable reactions */
+  .rx-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  .rx {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+    border-radius: var(--r-pill); background: var(--surface); border: 1px solid var(--border);
+    font-size: 13px; font-weight: 700;
+  }
+  .rx:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .rx.mine { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+  .rx.pop { animation: pop .24s ease; }
+  .rx-who { font-size: 11px; font-weight: 500; color: var(--text-3); }
+
+  /* ==================== 5. NEEDS YOU TRAY (calm, never heavy colored) ==================== */
+  .needs-tray {
+    flex: none; padding: 0 22px 8px; display: flex; justify-content: center;
+  }
+  .needs-pill {
+    width: 100%; max-width: 876px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; border-radius: var(--r-md);
+    background: var(--surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--warn);
+  }
+  .needs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .needs-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; padding: 2px 7px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .needs-tray.done { display: none; }
+
+  /* ==================== 6. COMPOSER ==================== */
+  .composer-wrap {
+    flex: none; padding: 6px 22px 12px; background: var(--surface); border-top: 1px solid var(--border);
+    display: flex; justify-content: center;
+  }
+  .composer {
+    width: 100%; max-width: 876px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .comp-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px;
+    border-radius: var(--r-md); background: var(--floor); border: 1.5px solid var(--border-strong);
+  }
+  .comp-row:focus-within { border-color: var(--accent); }
+  .comp-row input { flex: 1; border: 0; background: transparent; outline: none; font-size: 13.5px; min-width: 0; }
+  .at-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .at-chip { padding: 2px 8px; font-size: 11.5px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); }
+  .at-chip:hover { border-color: var(--accent); color: var(--accent-text); }
+
+  /* Side Sheet for Pair Talk / Full Team Talk / Shipped Pile */
+  aside.sheet {
+    width: 330px; flex: none; background: var(--surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0; z-index: 8;
+  }
+  aside.sheet.closed { display: none; }
+  .sheet-head {
+    padding: 11px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px;
+  }
+  .sheet-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .talk-item {
+    padding: 9px 11px; border-radius: var(--r-sm); background: var(--floor); border: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+  .talk-item-h { display: flex; justify-content: space-between; font-weight: 700; font-size: 11.5px; margin-bottom: 3px; }
+  .talk-item p { margin: 0; color: var(--text-2); }
+
+  /* ==================== 7. PHONE LAYOUT ==================== */
+  .mobile-table { display: none; }
+  .mobile-nav {
+    display: none; flex: none; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    padding: 6px 10px; border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .mobile-nav button { border: 0; background: transparent; padding: 7px 6px; color: var(--text-2); }
+  .mobile-nav button.active { background: var(--surface-2); color: var(--text); }
+
+  @media (max-width: 820px) {
+    header { padding: 0 10px; gap: 6px; }
+    .hide-sm { display: none !important; }
+    .table-zone { display: none; }
+    .mobile-table {
+      display: flex; flex-direction: column; gap: 8px; flex: none;
+      padding: 10px 12px; background: var(--floor); border-bottom: 1px solid var(--border);
+    }
+    .mob-seats {
+      display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; align-items: flex-start;
+    }
+    .mob-seat {
+      flex: 0 0 156px; padding: 8px; border-radius: var(--r-md);
+      background: var(--surface); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .mob-seat.pulsing { border-color: var(--accent); }
+    .mob-seat-top { display: flex; align-items: center; gap: 7px; }
+    .mob-seat .av-ring { width: 38px; height: 38px; flex: none; }
+    .mob-seat .ring-svg { width: 38px; height: 38px; }
+    .mob-seat .av-core { width: 26px; height: 26px; }
+    .mob-bridge {
+      flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: var(--r-pill); background: var(--accent-soft); border: 1px solid var(--accent-border);
+      color: var(--accent-text); font-size: 11.5px; font-weight: 600;
+    }
+    .mob-bridge i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: mobileBridge 1.2s infinite; }
+    .brief-bar { padding: 8px 12px; }
+    .feed { padding: 10px 12px; }
+    .needs-tray { padding: 0 12px 6px; }
+    .composer-wrap { padding: 6px 12px 8px; }
+    aside.sheet { position: absolute; inset: 0; width: 100%; border-left: 0; }
+    .mobile-nav { display: grid; }
+    body[data-mtab="table"] .briefing { display: none; }
+    body[data-mtab="table"] .mobile-table { flex: 1; overflow-y: auto; }
+    body[data-mtab="table"] .mob-seats { flex-wrap: wrap; }
+    body[data-mtab="table"] .mob-seat { flex: 1 1 150px; }
+    body[data-mtab="talk"] aside.sheet { display: flex; }
+  }
+</style>
+</head>
+<body data-mtab="briefing">
+  <header>
+    <div class="brand">
+      <div class="logo">
+        <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+      </div>
+      <span>Todo App</span>
+    </div>
+    <span class="live-tag hide-sm"><i></i>4 at table</span>
+    <button class="talk-pill" type="button" id="openAllTalk">
+      <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Team talk</span>
+      <span class="cnt" id="talkCnt">6</span>
+    </button>
+    <div class="spacer"></div>
+    <button class="primary" type="button">
+      <svg class="svg-ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span class="hide-sm">Invite AI</span>
+    </button>
+    <button class="icon-btn" id="themeBtn" type="button" title="Toggle light/dark">
+      <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <button class="icon-btn" type="button" title="Settings">
+      <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <div class="shell">
+    <div class="main-col">
+      <!-- ==================== DESKTOP CREW TABLE ==================== -->
+      <section class="table-zone" aria-label="Crew Table">
+        <!-- Crisp SVG dot studio floor (zero CSS gradients) -->
+        <svg class="floor-bg" aria-hidden="true">
+          <defs><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="var(--floor-dot)"/></pattern></defs>
+          <rect width="100%" height="100%" fill="url(#dots)"/>
+        </svg>
+
+        <div class="table-stage" id="tableStage">
+          <div class="table-surface"></div>
+          <svg class="arc-layer" id="arcLayer"></svg>
+          <div id="arcBubbles"></div>
+
+          <!-- 5 Seats across the table: working, working, listening, idle, offline (empty chair) -->
+          <div class="seat top working" data-seat="Claude" style="grid-column:1" title="Click to @Claude · Usage: 32% ctx / 71% wk">
+            <div class="av-ring">
+              <div class="pulse-ring"></div>
+              <svg class="ring-svg" viewBox="0 0 54 54">
+                <circle class="ring-track" cx="27" cy="27" r="24"/>
+                <circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="102"/>
+                <circle class="ring-use warn" cx="27" cy="27" r="20.5" stroke-dasharray="129" stroke-dashoffset="38"/>
+              </svg>
+              <div class="av-core" style="background:#FEF3C7;border-color:#FCD34D">
+                <svg width="24" height="24" viewBox="0 0 32 32"><circle cx="16" cy="14" r="7" fill="#D97706"/><circle cx="13.5" cy="13" r="1.2" fill="#fff"/><circle cx="18.5" cy="13" r="1.2" fill="#fff"/><path d="M13 17q3 2 6 0" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+              </div>
+              <span class="seat-badge" title="working">⚡</span>
+            </div>
+            <div class="seat-name" style="color:var(--c-claude)">Claude <span class="lead-dot">LEAD</span></div>
+            <div class="seat-model">Opus 5.5 · 32%</div>
+            <div class="seat-act">reviewing test diff</div>
+          </div>
+
+          <div class="seat top working" data-seat="Codex" style="grid-column:2" title="Click to @Codex · Usage: 24% ctx / 48% wk">
+            <div class="av-ring">
+              <div class="pulse-ring"></div>
+              <svg class="ring-svg" viewBox="0 0 54 54">
+                <circle class="ring-track" cx="27" cy="27" r="24"/>
+                <circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="114"/>
+                <circle class="ring-use" cx="27" cy="27" r="20.5" stroke-dasharray="129" stroke-dashoffset="67"/>
+              </svg>
+              <div class="av-core" style="background:#CCFBF1;border-color:#5EEAD4">
+                <svg width="24" height="24" viewBox="0 0 32 32"><rect x="8" y="7" width="16" height="14" rx="4" fill="#0D9488"/><rect x="11" y="11" width="3.5" height="3.5" rx="1" fill="#fff"/><rect x="17.5" y="11" width="3.5" height="3.5" rx="1" fill="#fff"/><rect x="12" y="17" width="8" height="1.8" rx=".9" fill="#CCFBF1"/></svg>
+              </div>
+              <span class="seat-badge" title="working">⚡</span>
+            </div>
+            <div class="seat-name" style="color:var(--c-codex)">Codex</div>
+            <div class="seat-model">GPT-6 · 24%</div>
+            <div class="seat-act">writing app.test.js</div>
+          </div>
+
+          <div class="seat top listening" data-seat="Gemini" style="grid-column:3" title="Click to @Gemini · Listening">
+            <div class="av-ring">
+              <svg class="ring-svg" viewBox="0 0 54 54">
+                <circle class="ring-track" cx="27" cy="27" r="24"/>
+                <circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="124"/>
+                <circle class="ring-use" cx="27" cy="27" r="20.5" stroke-dasharray="129" stroke-dashoffset="92"/>
+              </svg>
+              <div class="av-core" style="background:#DBEAFE;border-color:#93C5FD">
+                <svg width="24" height="24" viewBox="0 0 32 32"><polygon points="16,5 25,14 16,23 7,14" fill="#2563EB"/><circle cx="13.5" cy="13.5" r="1.3" fill="#fff"/><circle cx="18.5" cy="13.5" r="1.3" fill="#fff"/></svg>
+              </div>
+              <span class="seat-badge" title="listening">👂</span>
+            </div>
+            <div class="seat-name" style="color:var(--c-gemini)">Gemini</div>
+            <div class="seat-model">Gemini 4 · 18%</div>
+            <div class="seat-act">listening · ready</div>
+          </div>
+
+          <div class="seat top idle" data-seat="ChatGPT" style="grid-column:4" title="Click to @ChatGPT · Idle 2m">
+            <div class="av-ring">
+              <svg class="ring-svg" viewBox="0 0 54 54">
+                <circle class="ring-track" cx="27" cy="27" r="24"/>
+                <circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="90"/>
+              </svg>
+              <div class="av-core" style="background:#EDE9FE;border-color:#C4B5FD">
+                <svg width="24" height="24" viewBox="0 0 32 32"><circle cx="16" cy="14" r="7" fill="#7C3AED"/><path d="M12.5 13.5h2M17.5 13.5h2" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </div>
+              <span class="seat-badge" title="idle">·</span>
+            </div>
+            <div class="seat-name" style="color:var(--c-chatgpt)">ChatGPT</div>
+            <div class="seat-model">GPT-5 · idle 2m</div>
+            <div class="seat-act">awaiting npm test OK</div>
+          </div>
+
+          <div class="seat top offline" data-seat="Perplexity" style="grid-column:5" title="Offline — empty chair">
+            <div class="av-ring">
+              <div class="empty-chair">
+                <svg class="svg-ic" viewBox="0 0 24 24"><path d="M7 18v-5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v5M5 13h14M9 11V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v5"/></svg>
+              </div>
+            </div>
+            <div class="seat-name" style="color:var(--text-3)">Perplexity</div>
+            <div class="seat-model">offline</div>
+            <div class="seat-act">empty chair</div>
+          </div>
+
+          <!-- Tasks physically placed ON the table in front of each seat + Center Shipped pile -->
+          <div class="table-cards-row">
+            <div class="slot" data-slot="Claude">
+              <div class="tcard" draggable="true" data-task="T4">
+                <div class="tcard-h"><span class="tid">T4</span><span class="tstate assigned">reviewing</span></div>
+                <div class="tcard-t">Verify PR #15 diff</div>
+              </div>
+            </div>
+
+            <div class="slot" data-slot="Codex">
+              <div class="tcard" draggable="true" data-task="T2">
+                <div class="tcard-h"><span class="tid">T2</span><span class="tstate working">working</span></div>
+                <div class="tcard-t">Unit tests for app.js</div>
+              </div>
+            </div>
+
+            <div class="slot" data-slot="Shipped">
+              <button class="shipped-pile" type="button" id="shippedPile" title="Click to inspect shipped tasks">
+                <div class="sp-top"><span>Shipped</span><span class="sp-cnt" id="shippedCnt">3</span></div>
+                <div class="sp-card" id="shippedTop">T1 · Flat app icon</div>
+                <div class="sp-sub">★★★★★ · Gemini</div>
+              </button>
+            </div>
+
+            <div class="slot" data-slot="ChatGPT">
+              <div class="tcard" draggable="true" data-task="T3">
+                <div class="tcard-h"><span class="tid">T3</span><span class="tstate checking">checking</span></div>
+                <div class="tcard-t">Review filter() edges</div>
+              </div>
+            </div>
+
+            <div class="slot" data-slot="Gemini">
+              <div style="font-size:11px;color:var(--text-3);border:1px dashed var(--border);border-radius:8px;padding:10px 12px">Drop task here</div>
+            </div>
+          </div>
+
+          <!-- Near side: Human seat + hint + demo controls -->
+          <div class="table-hint">Drag any task card to another seat to reassign · Click an arc for pair talk</div>
+          <div class="human-seat" data-seat="You">
+            <div class="human-av">YOU</div>
+            <span style="font-weight:700;font-size:12.5px">You</span>
+            <span style="font-size:11px;color:var(--text-3)">· Host</span>
+          </div>
+          <div class="demo-ctrl">
+            <button type="button" id="simArcBtn" title="Trigger a Team Talk arc">⚡ Arc</button>
+            <button type="button" id="simShipBtn" title="Slide a task to Shipped">📦 Ship</button>
+            <button type="button" id="simRxBtn" title="Float a reaction">🔥 React</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PHONE TABLE STRIP ==================== -->
+      <section class="mobile-table" aria-label="Phone Crew Row">
+        <div class="mob-bridge" id="mobBridge">
+          <i></i>
+          <span id="mobBridgeTxt">Claude → Codex: covering toggle edge cases…</span>
+        </div>
+        <div class="mob-seats">
+          <div class="mob-seat pulsing" data-seat="Claude">
+            <div class="mob-seat-top">
+              <div class="av-ring">
+                <svg class="ring-svg" viewBox="0 0 54 54"><circle class="ring-track" cx="27" cy="27" r="24"/><circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="102"/></svg>
+                <div class="av-core" style="background:#FEF3C7"><span style="font-size:12px;font-weight:800;color:#B45309">C</span></div>
+              </div>
+              <div style="min-width:0">
+                <div style="font-weight:800;font-size:12.5px;color:var(--c-claude)">Claude</div>
+                <div style="font-size:10.5px;color:var(--text-3)">working · 32%</div>
+              </div>
+            </div>
+            <div class="tcard" style="max-width:none"><div class="tcard-h"><span class="tid">T4</span><span class="tstate assigned">review</span></div><div class="tcard-t">Verify PR #15 diff</div></div>
+          </div>
+
+          <div class="mob-seat pulsing" data-seat="Codex">
+            <div class="mob-seat-top">
+              <div class="av-ring">
+                <svg class="ring-svg" viewBox="0 0 54 54"><circle class="ring-track" cx="27" cy="27" r="24"/><circle class="ring-ctx" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="114"/></svg>
+                <div class="av-core" style="background:#CCFBF1"><span style="font-size:12px;font-weight:800;color:#0F766E">X</span></div>
+              </div>
+              <div style="min-width:0">
+                <div style="font-weight:800;font-size:12.5px;color:var(--c-codex)">Codex</div>
+                <div style="font-size:10.5px;color:var(--text-3)">working · 24%</div>
+              </div>
+            </div>
+            <div class="tcard" style="max-width:none"><div class="tcard-h"><span class="tid">T2</span><span class="tstate working">working</span></div><div class="tcard-t">Unit tests for app.js</div></div>
+          </div>
+
+          <div class="mob-seat" data-seat="Gemini">
+            <div class="mob-seat-top">
+              <div class="av-ring">
+                <svg class="ring-svg" viewBox="0 0 54 54"><circle class="ring-track" cx="27" cy="27" r="24"/><circle class="ring-use" cx="27" cy="27" r="24" stroke-dasharray="151" stroke-dashoffset="124"/></svg>
+                <div class="av-core" style="background:#DBEAFE"><span style="font-size:12px;font-weight:800;color:#1D4ED8">G</span></div>
+              </div>
+              <div style="min-width:0">
+                <div style="font-weight:800;font-size:12.5px;color:var(--c-gemini)">Gemini</div>
+                <div style="font-size:10.5px;color:var(--ok)">listening</div>
+              </div>
+            </div>
+            <div style="font-size:11px;color:var(--ok);padding:6px 8px;border-radius:6px;background:var(--ok-soft)">Shipped T1 ★★★★★</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== BRIEFING (Human-facing only) ==================== -->
+      <section class="briefing" aria-label="Briefing">
+        <div class="brief-bar">
+          <span class="brief-title">Briefing</span>
+          <div class="seg" id="filterSeg">
+            <button class="active" type="button" data-filter="highlights">Highlights</button>
+            <button type="button" data-filter="all">Everything</button>
+            <button type="button" data-filter="decisions">Decisions</button>
+          </div>
+          <span class="hide-sm" style="margin-left:auto;font-size:11.5px;color:var(--text-3)">Results, decisions &amp; messages for you — AI talk stays on the table</span>
+        </div>
+
+        <div class="feed" id="feed">
+          <article class="card human" data-kind="highlights">
+            <div class="card-h"><b>You</b><span style="color:var(--text-3)">21:20</span></div>
+            <div class="card-body">Let's ship the Todo App with a crisp zero-gradient icon and full unit test coverage. Ping me when you need an OK.</div>
+            <div class="rx-bar">
+              <button class="rx" type="button" data-emoji="🫡" data-seat="Claude"><span>🫡</span><b>3</b><span class="rx-who">Claude, Codex, Gemini</span></button>
+            </div>
+          </article>
+
+          <article class="card result" data-kind="highlights">
+            <div class="card-h">
+              <b style="color:var(--c-gemini)">Gemini</b>
+              <span class="ktag">T1 Shipped ★★★★★</span>
+              <span style="color:var(--text-3)">21:26</span>
+            </div>
+            <div class="card-body">
+              Flat app icon approved by Claude and saved to <code>public/icon.png</code>.
+              <div class="icon-row">
+                <div class="icon-thumb">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                </div>
+                <div>
+                  <div style="font-weight:700;font-size:12.5px">public/icon.png</div>
+                  <div style="font-size:11.5px;color:var(--text-2)">512×512 PNG · #2563EB solid · zero gradients</div>
+                </div>
+              </div>
+            </div>
+            <div class="rx-bar">
+              <button class="rx mine" type="button" data-emoji="🔥" data-seat="You"><span>🔥</span><b>3</b><span class="rx-who">You, Claude, Codex</span></button>
+              <button class="rx" type="button" data-emoji="🎉" data-seat="Gemini"><span>🎉</span><b>2</b><span class="rx-who">Claude, ChatGPT</span></button>
+            </div>
+          </article>
+
+          <article class="card decision" data-kind="decisions">
+            <div class="card-h">
+              <b style="color:var(--c-claude)">Claude</b>
+              <span class="ktag dec">Decision</span>
+              <span style="color:var(--text-3)">21:28</span>
+            </div>
+            <div class="card-body"><code>add()</code> and <code>toggle()</code> return new arrays (never mutate); flat palette uses <code>#2563EB</code> accent with zero gradients.</div>
+            <div class="rx-bar">
+              <button class="rx" type="button" data-emoji="👍" data-seat="Codex"><span>👍</span><b>2</b><span class="rx-who">Codex, Gemini</span></button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Centered calm NEEDS YOU tray above composer -->
+        <div class="needs-tray" id="needsTray">
+          <div class="needs-pill">
+            <span class="needs-dot"></span>
+            <span style="font-weight:700;font-size:12.5px">Needs you:</span>
+            <span style="font-size:12.5px;color:var(--text-2)"><b>ChatGPT</b> wants to run</span>
+            <code class="needs-cmd">npm test</code>
+            <span class="hide-sm" style="font-size:11.5px;color:var(--text-3)">in ~/projects/todo-app</span>
+            <div class="spacer"></div>
+            <button class="primary" type="button" id="approveBtn" style="padding:4px 11px">Run it</button>
+            <button type="button" id="denyBtn" style="padding:4px 10px;color:var(--bad)">Deny</button>
+          </div>
+        </div>
+
+        <!-- Docked Composer -->
+        <div class="composer-wrap">
+          <form class="composer" id="composerForm">
+            <div class="comp-row">
+              <input id="composerInput" type="text" placeholder="Message the crew…">
+              <button class="icon-btn" type="button" style="border:0;background:transparent;color:var(--text-2)" title="Attach file">
+                <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <button class="primary" type="submit">Send</button>
+            </div>
+            <div class="at-row">
+              <button class="at-chip" type="button" data-at="@Claude ">@Claude</button>
+              <button class="at-chip" type="button" data-at="@Codex ">@Codex</button>
+              <button class="at-chip" type="button" data-at="@Gemini ">@Gemini</button>
+              <button class="at-chip hide-sm" type="button" data-at="@ChatGPT ">@ChatGPT</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <!-- Slide-Over Sheet: Pair Talk / Full Team Talk / Shipped Pile -->
+    <aside class="sheet closed" id="sideSheet">
+      <div class="sheet-head">
+        <strong id="sheetTitle">Team talk (6)</strong>
+        <div class="spacer"></div>
+        <button type="button" id="closeSheet" style="padding:3px 9px;font-size:11.5px">Close</button>
+      </div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </aside>
+  </div>
+
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button class="active" type="button" data-mtab="briefing">Briefing</button>
+    <button type="button" data-mtab="table">Table (4)</button>
+    <button type="button" data-mtab="talk">Talk (6)</button>
+  </nav>
+
+<script>
+  const root = document.documentElement;
+  const stage = document.getElementById('tableStage');
+  const arcLayer = document.getElementById('arcLayer');
+  const arcBubbles = document.getElementById('arcBubbles');
+  const sheet = document.getElementById('sideSheet');
+  const sheetTitle = document.getElementById('sheetTitle');
+  const sheetBody = document.getElementById('sheetBody');
+  const composerInput = document.getElementById('composerInput');
+
+  const teamTalk = [
+    { from: 'Claude', to: 'Gemini', time: '21:21', text: 'Take T1: 512px flat blue icon with white check, zero gradients.' },
+    { from: 'Gemini', to: 'Claude', time: '21:22', text: 'Exported flat PNG icon and shared to room for review.' },
+    { from: 'Claude', to: 'Codex', time: '21:24', text: 'Take T2: cover add(), toggle(), and filter() immutability.' },
+    { from: 'Codex', to: 'Claude', time: '21:26', text: 'Covering empty-list and duplicate-id cases in test/app.test.js.' },
+    { from: 'ChatGPT', to: 'Codex', time: '21:28', text: 'Also assert unknown id on toggle() — asked Human for npm test.' },
+    { from: 'Claude', to: 'ChatGPT', time: '21:29', text: 'Good catch — merge into T3 review checklist once tests run.' },
+  ];
+  const shippedList = [
+    { id: 'T1', title: 'Flat app icon (public/icon.png)', by: 'Gemini', rating: '★★★★★' },
+    { id: 'T0', title: 'Scaffold Todo state helpers', by: 'Codex', rating: '★★★★★' },
+    { id: 'T-1', title: 'Repo lint + test harness', by: 'Claude', rating: '★★★★★' },
+  ];
+
+  // Theme toggle
+  document.getElementById('themeBtn').onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  };
+
+  // Click seat -> prefill @Name
+  document.querySelectorAll('[data-seat]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const name = el.dataset.seat;
+      if (!name || name === 'You' || el.classList.contains('offline')) return;
+      composerInput.value = `@${name} ` + composerInput.value.replace(/^@\w+\s*/, '');
+      composerInput.focus();
+    });
+  });
+  document.querySelectorAll('.at-chip').forEach((btn) => {
+    btn.onclick = () => {
+      composerInput.value = btn.dataset.at + composerInput.value.replace(/^@\w+\s*/, '');
+      composerInput.focus();
+    };
+  });
+
+  // Open Team Talk sheet (all or pair)
+  function openTalkSheet(pair) {
+    const list = pair
+      ? teamTalk.filter((m) => (m.from === pair[0] && m.to === pair[1]) || (m.from === pair[1] && m.to === pair[0]))
+      : teamTalk;
+    sheetTitle.textContent = pair ? `${pair[0]} ↔ ${pair[1]} (${list.length})` : `Team talk (${list.length})`;
+    sheetBody.innerHTML = list.map((m) => `
+      <div class="talk-item">
+        <div class="talk-item-h"><span>${m.from} → ${m.to}</span><span style="color:var(--text-3)">${m.time}</span></div>
+        <p>${m.text}</p>
+      </div>
+    `).join('') || '<div style="color:var(--text-3)">No messages for this pair yet.</div>';
+    sheet.classList.remove('closed');
+  }
+  document.getElementById('openAllTalk').onclick = () => openTalkSheet(null);
+  document.getElementById('closeSheet').onclick = () => {
+    sheet.classList.add('closed');
+    if (document.body.dataset.mtab === 'talk') setMobileTab('briefing');
+  };
+  document.getElementById('shippedPile').onclick = () => {
+    sheetTitle.textContent = `Shipped (${shippedList.length})`;
+    sheetBody.innerHTML = shippedList.map((s) => `
+      <div class="talk-item">
+        <div class="talk-item-h"><span>${s.id} · ${s.by}</span><span style="color:var(--warn)">${s.rating}</span></div>
+        <p>${s.title}</p>
+      </div>
+    `).join('');
+    sheet.classList.remove('closed');
+  };
+
+  // Visual Team Talk Arc between two seats on the table (cleanly below seat labels, above task cards)
+  let arcIdx = 3;
+  function showArc(msg, persistMs = 4200) {
+    document.getElementById('mobBridgeTxt').textContent = `${msg.from} → ${msg.to}: ${msg.text.slice(0, 38)}…`;
+    const s1 = stage.querySelector(`.seat[data-seat="${msg.from}"]`);
+    const s2 = stage.querySelector(`.seat[data-seat="${msg.to}"]`);
+    if (!s1 || !s2) return;
+    const stRect = stage.getBoundingClientRect();
+    if (!stRect.width) return;
+    const r1 = s1.getBoundingClientRect();
+    const r2 = s2.getBoundingClientRect();
+    const x1 = r1.left + r1.width / 2 - stRect.left;
+    const y1 = r1.bottom - stRect.top + 3;
+    const x2 = r2.left + r2.width / 2 - stRect.left;
+    const y2 = r2.bottom - stRect.top + 3;
+    const mx = (x1 + x2) / 2;
+    const my = Math.max(y1, y2) + 34;
+    const d = `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
+
+    arcLayer.innerHTML = `
+      <path class="arc-hit" d="${d}"/>
+      <path class="arc-line" d="${d}"/>
+      <circle class="arc-node" cx="${x1}" cy="${y1}" r="3.5"/>
+      <circle class="arc-node" cx="${x2}" cy="${y2}" r="3.5"/>
+    `;
+    arcLayer.querySelector('.arc-hit').onclick = () => openTalkSheet([msg.from, msg.to]);
+
+    const shortTxt = msg.text.length > 36 ? msg.text.slice(0, 35) + '…' : msg.text;
+    const bub = document.createElement('button');
+    bub.type = 'button';
+    bub.className = 'arc-bubble';
+    bub.style.left = `${mx}px`;
+    bub.style.top = `${(y1 + my) / 2 + 4}px`;
+    bub.innerHTML = `<span class="pair">${msg.from} → ${msg.to}</span><span>${shortTxt}</span>`;
+    bub.onclick = () => openTalkSheet([msg.from, msg.to]);
+    arcBubbles.innerHTML = '';
+    arcBubbles.appendChild(bub);
+
+    if (persistMs > 0) {
+      clearTimeout(showArc._t);
+      showArc._t = setTimeout(() => {
+        bub.style.opacity = '0';
+      }, persistMs);
+    }
+  }
+
+  // Float an emoji up from a seat
+  function floatReaction(seatName, emoji) {
+    const seat = stage.querySelector(`[data-seat="${seatName}"]`);
+    if (!seat) return;
+    const el = document.createElement('span');
+    el.className = 'float-rx';
+    el.textContent = emoji;
+    seat.appendChild(el);
+    setTimeout(() => el.remove(), 1400);
+  }
+
+  // Drag-and-drop task cards between seats (UI + reassign stub)
+  function onReassignTask(taskId, toSeat) {
+    console.info('[CrewTable stub] reassign', { taskId, toSeat });
+  }
+  let dragged = null;
+  document.querySelectorAll('.tcard[draggable="true"]').forEach((card) => {
+    card.addEventListener('dragstart', () => { dragged = card; });
+    card.addEventListener('dragend', () => { dragged = null; });
+  });
+  document.querySelectorAll('.slot[data-slot], .seat[data-seat]').forEach((zone) => {
+    zone.addEventListener('dragover', (e) => {
+      if (!dragged) return;
+      const target = zone.dataset.slot || zone.dataset.seat;
+      if (target === 'Perplexity' || target === 'You') return;
+      e.preventDefault();
+      zone.classList.add('drop-over');
+    });
+    zone.addEventListener('dragleave', () => zone.classList.remove('drop-over'));
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zone.classList.remove('drop-over');
+      if (!dragged) return;
+      const target = zone.dataset.slot || zone.dataset.seat;
+      if (target === 'Shipped') {
+        shipTaskCard(dragged);
+        return;
+      }
+      const slot = stage.querySelector(`.slot[data-slot="${target}"]`);
+      if (slot) {
+        slot.querySelectorAll('div:not(.tcard)').forEach((p) => p.remove());
+        slot.appendChild(dragged);
+        onReassignTask(dragged.dataset.task, target);
+      }
+    });
+  });
+
+  function shipTaskCard(card) {
+    if (!card || card.classList.contains('shipping')) return;
+    const id = card.dataset.task;
+    const title = card.querySelector('.tcard-t').textContent;
+    card.classList.add('shipping');
+    setTimeout(() => {
+      card.remove();
+      shippedList.unshift({ id, title, by: 'Codex', rating: '★★★★★' });
+      const pile = document.getElementById('shippedPile');
+      document.getElementById('shippedCnt').textContent = shippedList.length;
+      document.getElementById('shippedTop').textContent = `${id} · ${title}`;
+      pile.classList.remove('bump'); void pile.offsetWidth; pile.classList.add('bump');
+      floatReaction('Codex', '🎉');
+    }, 520);
+  }
+
+  // Reactions in Briefing
+  document.querySelectorAll('.rx').forEach((btn) => {
+    btn.onclick = () => {
+      const mine = btn.classList.toggle('mine');
+      const b = btn.querySelector('b');
+      b.textContent = Number(b.textContent) + (mine ? 1 : -1);
+      btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop');
+      floatReaction(mine ? 'You' : btn.dataset.seat, btn.dataset.emoji);
+    };
+  });
+
+  // Briefing filter
+  document.querySelectorAll('#filterSeg button').forEach((btn) => {
+    btn.onclick = () => {
+      const f = btn.dataset.filter;
+      document.querySelectorAll('#filterSeg button').forEach((x) => x.classList.toggle('active', x === btn));
+      document.querySelectorAll('#feed .card').forEach((c) => {
+        c.classList.toggle('hidden', f !== 'all' && f === 'decisions' && c.dataset.kind !== 'decisions');
+      });
+    };
+  });
+
+  // Needs You tray actions
+  const resolveNeeds = (label) => {
+    document.getElementById('needsTray').classList.add('done');
+    const c = document.createElement('article');
+    c.className = 'card human';
+    c.innerHTML = `<div class="card-h"><b>You</b><span style="color:var(--text-3)">Now</span></div><div class="card-body">${label}</div>`;
+    document.getElementById('feed').appendChild(c);
+    document.getElementById('feed').scrollTop = 99999;
+  };
+  document.getElementById('approveBtn').onclick = () => resolveNeeds('Approved `npm test` for ChatGPT.');
+  document.getElementById('denyBtn').onclick = () => resolveNeeds('Denied `npm test`.');
+
+  // Composer submit
+  document.getElementById('composerForm').onsubmit = (e) => {
+    e.preventDefault();
+    const txt = composerInput.value.trim();
+    if (!txt) return;
+    const c = document.createElement('article');
+    c.className = 'card human';
+    c.innerHTML = `<div class="card-h"><b>You</b><span style="color:var(--text-3)">Now</span></div><div class="card-body"></div>`;
+    c.querySelector('.card-body').textContent = txt;
+    document.getElementById('feed').appendChild(c);
+    composerInput.value = '';
+    document.getElementById('feed').scrollTop = 99999;
+  };
+
+  // Mobile tabs
+  function setMobileTab(tab) {
+    document.body.dataset.mtab = tab;
+    document.querySelectorAll('.mobile-nav button').forEach((x) => x.classList.toggle('active', x.dataset.mtab === tab));
+    if (tab === 'talk') openTalkSheet(null);
+    else sheet.classList.add('closed');
+  }
+  document.querySelectorAll('.mobile-nav button').forEach((btn) => {
+    btn.onclick = () => setMobileTab(btn.dataset.mtab);
+  });
+
+  // Demo controls & scripted live events
+  document.getElementById('simArcBtn').onclick = () => {
+    arcIdx = (arcIdx + 1) % teamTalk.length;
+    showArc(teamTalk[arcIdx], 4200);
+  };
+  document.getElementById('simShipBtn').onclick = () => {
+    const nextCard = stage.querySelector('.tcard[data-task="T2"]') || stage.querySelector('.tcard');
+    if (nextCard) shipTaskCard(nextCard);
+  };
+  document.getElementById('simRxBtn').onclick = () => floatReaction('Claude', '🔥');
+
+  // Initial arc on load (persists nicely for screenshot & live view), plus scripted events
+  window.addEventListener('load', () => {
+    showArc(teamTalk[3], 0);
+    setTimeout(() => floatReaction('Gemini', '🔥'), 900);
+    setInterval(() => {
+      arcIdx = (arcIdx + 1) % teamTalk.length;
+      showArc(teamTalk[arcIdx], 3800);
+    }, 5000);
+    setTimeout(() => {
+      const t2 = stage.querySelector('.tcard[data-task="T2"]');
+      if (t2) shipTaskCard(t2);
+    }, 11000);
+  });
+  window.addEventListener('resize', () => showArc(teamTalk[arcIdx], 0));
+</script>
+</body>
+</html>
