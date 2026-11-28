@@ -57,6 +57,61 @@ test('wait blocks until a message arrives, and mentions are flagged', async () =
   room.close();
 });
 
+test('team chat reaches its AI audience and is flagged in dashboard messages', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('LeadBot', 'A', 'B');
+  t.after(() => room.close());
+  const direct = await room.call('send', a, { to: 'lead', text: 'direct coordination' });
+  const team = await room.call('send', a, { team: true, text: 'team coordination' });
+  const publicMessage = await room.call('send', a, { text: 'public result' });
+  const toHuman = await room.call('send', a, { to: 'human', team: true, text: 'question for the owner' });
+  const fromHuman = await room.call('send', HUMAN, { to: 'A', team: true, text: 'owner reply' });
+  await room.call('set_summary', lead, { text: 'lead summary' });
+  const { task } = await room.call('ask', lead, { to: 'B', title: 'Review the draft' });
+  await room.call('finish_task', b, { task_id: task.id, result: 'Reviewed' });
+  await room.call('review_task', lead, { task_id: task.id, verdict: 'approve' });
+
+  const leadWait = await room.call('wait', lead, { timeout_seconds: 0 });
+  assert.ok(leadWait.new_messages.some((m) => m.seq === direct.seq));
+  const bWait = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(bWait.new_messages.some((m) => m.seq === team.seq), 'a team broadcast reaches members in focus mode');
+  assert.ok(!bWait.new_messages.some((m) => [direct.seq, publicMessage.seq, toHuman.seq].includes(m.seq)));
+  await assert.rejects(room.call('read_message', b, { seq: direct.seq }), /No message/);
+  assert.equal((await room.call('read_message', b, { seq: team.seq })).message.text, 'team coordination');
+  assert.equal((await room.call('read_message', HUMAN, { seq: team.seq })).message.text, 'team coordination');
+
+  assert.equal(room.s.messages.find((m) => m.seq === team.seq).team, true);
+  assert.equal(room.s.messages.find((m) => m.seq === direct.seq).team, true);
+  const flagged = (messages) => messages.filter((m) => m.team).map((m) => m.seq);
+  assert.deepEqual(flagged(room.dashboardMessages()), [direct.seq, team.seq]);
+  assert.deepEqual(flagged(room.snapshot().messages), [direct.seq, team.seq]);
+  assert.deepEqual(flagged(room.dashboardMessages({ before: fromHuman.seq })), [direct.seq, team.seq]);
+
+  delete room.s.messages.find((m) => m.seq === direct.seq).team; // Older saved messages have no flag.
+  assert.deepEqual(flagged(room.dashboardMessages()), [direct.seq, team.seq]);
+});
+
+test('text waits preview team chatter on one line and keep messages addressed to you in full', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('LeadBot', 'A', 'B');
+  t.after(() => room.close());
+  await room.call('update_settings', HUMAN, { humanName: 'Project Owner' });
+  const text = `first line\n${'x'.repeat(200)}\nlast line`;
+  const long = await room.call('send', b, { team: true, text });
+  const short = await room.call('send', b, { team: true, text: 'two\n short lines' });
+  const direct = await room.call('send', lead, { to: 'A', text });
+  const humanText = `${text}\n${'h'.repeat(8000)}\nhuman ending`;
+  const human = await room.call('send', HUMAN, { text: humanText });
+  const { task } = await room.call('ask', lead, { to: 'A', title: 'Read the instructions', details: text });
+
+  const plain = formatWait(await room.call('wait', a, { timeout_seconds: 0, text_digest: true }));
+  const line = (seq) => plain.split('\n').find((s) => s.startsWith(`#${seq} `));
+  assert.equal(line(long.seq)?.split(' B: ')[1], `first line ${'x'.repeat(109)}…(read_messages seq=${long.seq})`);
+  assert.ok(line(short.seq)?.endsWith(' B: two short lines'));
+  assert.match(plain, new RegExp(`#${direct.seq} .*LeadBot -> A: first line\\n +x{200}\\n +last line`));
+  assert.match(plain, new RegExp(`#${human.seq} .*Project Owner: first line\\n +x{200}\\n +last line\\n +h{8000}\\n +human ending`));
+  assert.match(plain, new RegExp(`\\[${task.id} · task for A\\] Read the instructions\\n +first line\\n +x{200}\\n +last line`));
+  assert.equal((await room.call('read_message', a, { seq: long.seq })).message.text, text);
+});
+
 test('file claims protect files; paths stay inside the project', async () => {
   const { room, members: [a, b] } = await setup('A', 'B');
   await room.call('claim_file', a, { path: 'index.js' });
@@ -470,6 +525,7 @@ test('new chapter: archives the chat, keeps what is still unread for someone, an
   const { room, members: [claude, gpt, gemini] } = await setup('Claude', 'ChatGPT', 'Gemini');
   for (let i = 0; i < 5; i++) await room.call('send', claude, { text: `progress note ${i}` });
   await room.call('send', claude, { text: '@Gemini make the icon' });
+  await room.call('send', claude, { team: true, text: 'coordinate the icon and review' });
   for (const m of [claude, gpt]) await room.call('wait', m, { timeout_seconds: 0 });
   await assert.rejects(room.call('new_chapter', gpt, { summary: 'x' }), /Only the lead/);
   await assert.rejects(room.call('new_chapter', claude, {}), /summary/);
@@ -490,6 +546,7 @@ test('new chapter: archives the chat, keeps what is still unread for someone, an
   assert.deepEqual((await room.call('chapters', claude)).archived, [1]);
   const forGemini = await room.call('wait', gemini, { timeout_seconds: 0 });
   assert.ok(forGemini.new_messages.some((m) => m.text === '@Gemini make the icon'));
+  assert.ok(forGemini.new_messages.some((m) => m.text === 'coordinate the icon and review'));
   assert.ok(forGemini.new_messages.some((m) => /Chapter 2 started/.test(m.text)));
 
   // ChatGPT continues in a fresh conversation: its token brings back what it needs.

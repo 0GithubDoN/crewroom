@@ -154,7 +154,7 @@ export class AgentRunner {
       snap.summary?.text ? `Summary so far: ${snap.summary.text}` : '',
       room._rulesFor(member).length ? `Room rules: ${room._rulesFor(member).join(' | ')}` : '',
       seen.length ? `Earlier messages (already seen):\n${seen.map((m) => `#${m.seq} ${room._nameOf(m.from)}: ${m.text.slice(0, 600)}`).join('\n')}` : '',
-      `NOW:\n${formatWait(update)}`,
+      `NOW:\n${formatWait(update, { preview: false })}`,
     ];
     return parts.filter(Boolean).join('\n\n');
   }

@@ -9,7 +9,7 @@ import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CL
 import { ensureHub, pauseHub, clearPause, stopHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
-const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force']);
+const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force', 'team']);
 
 function parseArgs(argv) {
   const flags = {};
@@ -52,7 +52,7 @@ START A ROOM (in your project folder)
 FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
   crewroom wait --as Claude [--timeout 90]
-  crewroom say --as Claude [--to Gemini] "message"      (or --stdin / --file msg.md for long or code-heavy text)
+  crewroom say --as Claude [--to Gemini | --team] "message"   (--stdin / --file msg.md for long or code-heavy text)
   crewroom ask --as Claude [--to ChatGPT | --to "Gemini, Codex" | --to auto:image-generation]
                [--kind task|review|fix|question|asset|research] [--details "..."] [--files a.js,b.js]
                [--wait 120] "title"          (--wait: get the result back in the same call)
@@ -524,9 +524,9 @@ async function main() {
           }
           const chunkMs = Math.min(Math.max(0, deadline - performance.now()), 280_000);
           const signal = AbortSignal.timeout(Math.ceil(chunkMs + 1_500));
-          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history }, { retryWait: true, retryMissingUntil, signal });
+          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history, text_digest: flags.json ? undefined : true }, { retryWait: true, retryMissingUntil, signal });
           if (r.new_messages.length || r.your_tasks?.length || performance.now() >= deadline) {
-            return flags.json ? out(r) : console.log(formatWait(r));
+            return flags.json ? out(r) : console.log(formatWait(r, { readMessage: (seq) => `crewroom read ${seq}` }));
           }
           retries = 0;
         } catch (err) {
@@ -543,7 +543,7 @@ async function main() {
     case 'send': {
       const body = await longText(text);
       if (!body) die('Nothing to say. Give the text, or use --stdin / --file <path>.');
-      return out(await call('send', { text: body, to: flags.to, attachments: flags.attach }));
+      return out(await call('send', { text: body, to: flags.to, team: flags.team, attachments: flags.attach }));
     }
     case 'ask': {
       if (!text) die('Usage: crewroom ask --to <member> "title" [--details "..." | --stdin | --file <path>]');

@@ -165,7 +165,7 @@ export function createMcpServer(ctx) {
     // Public links go through a tunnel that drops requests after ~100s, so keep those waits shorter.
     act('wait', (a, extra) => {
       const seconds = a.timeout_seconds ?? defaultWait;
-      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), signal: extra?.signal, delivery: ctx.waitDelivery?.() };
+      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), text_digest: true, signal: extra?.signal, delivery: ctx.waitDelivery?.() };
     }, formatWait),
   );
 
@@ -173,8 +173,8 @@ export function createMcpServer(ctx) {
 
   tool(
     'send_message',
-    'Post to everyone or "to" (name, "lead", "human"). @Name notifies; reply_to: #seq; react_to: emoji as text.',
-    { text: z.string(), to: z.string().optional(), reply_to: z.number().optional(), activity: z.string().optional(), attachments: z.array(z.string()).optional().describe('File ids.'), react_to: z.number().optional(), delete_seq: z.number().optional().describe('Delete #seq.') },
+    'Talk to teammates with to:<name> or team:true (all AIs). Post to everyone only results or what the human must know. to:"human" addresses the owner. @Name notifies. reply_to: #seq. react_to: emoji as text.',
+    { text: z.string(), to: z.string().optional(), team: z.boolean().optional(), reply_to: z.number().optional(), activity: z.string().optional(), attachments: z.array(z.string()).optional().describe('File ids.'), react_to: z.number().optional(), delete_seq: z.number().optional().describe('Delete #seq.') },
     WRITE,
     act((a) => (a.delete_seq ? ['delete_message', { seq: a.delete_seq }] : a.react_to ? ['react', { seq: a.react_to, emoji: a.text }] : ['send', a])),
   );
@@ -184,7 +184,7 @@ export function createMcpServer(ctx) {
     'Earlier messages, or one message in full with seq.',
     { seq: z.number().optional(), limit: z.number().optional(), before_seq: z.number().optional(), from: z.string().optional() },
     RO,
-    // Same compact lines as wait_for_updates instead of JSON (no keys or escaped newlines per message).
+    // Keep message bodies readable, including line breaks and attachments.
     act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a]), undefined,
       (r) => (r.message ? formatMessage(r.message) : r.messages.length ? r.messages.map(formatMessage).join('\n') : 'No messages.')),
   );

@@ -42,6 +42,27 @@ test('start runs the hub in the background and prints links; agents talk through
   const w2 = await cli(['wait', '--as', 'Claude', '--timeout', '3']);
   assert.match(w2.stdout, /\[T1 done\] Review README.md\n\s+Looks good/);
 
+  const dashboard = new URL(links.dashboard);
+  const admin = (action, body) => fetch(new URL(`api/${action}`, dashboard), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-key': dashboard.searchParams.get('key') },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await admin('update_settings', { humanName: 'Project Owner' })).status, 200);
+  const humanText = `owner message\n${'x'.repeat(150)}\nlast line`;
+  const human = await (await admin('send', { text: humanText })).json();
+  const plain = await cli(['wait', '--as', 'Codex', '--timeout', '0']);
+  assert.match(plain.stdout, new RegExp(`#${human.seq} .*Project Owner: owner message\\n +x{150}\\n +last line`));
+  const json = JSON.parse((await cli(['wait', '--as', 'Claude', '--timeout', '0', '--json'])).stdout);
+  assert.deepEqual(Object.keys(json.new_messages.find((m) => m.seq === human.seq)), ['seq', 'time', 'from', 'to', 'kind', 'text']);
+  assert.equal(json.new_messages.find((m) => m.seq === human.seq).text, humanText);
+  assert.ok(!Object.hasOwn(json, 'human_name'));
+  const teamText = `team message ${'x'.repeat(150)} last line`;
+  const { seq: teamSeq } = JSON.parse((await cli(['say', '--as', 'Codex', '--team', teamText, '--json'])).stdout);
+  const teamWait = (await cli(['wait', '--as', 'Claude', '--timeout', '0'])).stdout;
+  assert.ok(teamWait.split('\n').find((line) => line.startsWith(`#${teamSeq} `))?.endsWith(`…(crewroom read ${teamSeq})`));
+  assert.match((await cli(['read', '--as', 'Claude', String(teamSeq)])).stdout, /last line/);
+
   // Running from a subfolder finds the room too.
   fs.mkdirSync(path.join(project, 'src'), { recursive: true });
   const st = await cli(['status', '--as', 'Claude'], { cwd: path.join(project, 'src') });

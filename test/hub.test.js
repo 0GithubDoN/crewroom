@@ -92,6 +92,24 @@ test('MCP read_messages returns compact lines, not JSON', async (t) => {
   assert.match((await call('read_messages', { seq })).content[0].text, /^#\d+ .*Reader: line one/);
 });
 
+test('MCP team messages appear in dashboard history and full text is available by sequence', async (t) => {
+  const sender = await mcpClient(`${hub.localBase}/mcp`);
+  const receiver = await mcpClient(`${hub.localBase}/mcp`);
+  t.after(() => Promise.all([sender.client.close(), receiver.client.close()]));
+  await sender.call('join_room', { invite: room.code, name: 'Team sender' });
+  await receiver.call('join_room', { invite: room.code, name: 'Team receiver' });
+  await receiver.call('wait_for_updates', { timeout_seconds: 0 });
+
+  const text = `coordination\n${'x'.repeat(200)}\nlast line`;
+  const { seq } = sender.json(await sender.call('send_message', { team: true, text }));
+  const { messages } = await (await fetch(`${hub.localBase}/r/${room.code}/history?key=${room.adminKey}`)).json();
+  assert.equal(messages.find((m) => m.seq === seq).team, true);
+  const wait = (await receiver.call('wait_for_updates', { timeout_seconds: 0 })).content[0].text;
+  assert.ok(wait.split('\n').find((line) => line.startsWith(`#${seq} `))?.endsWith(`…(read_messages seq=${seq})`));
+  assert.doesNotMatch(wait, /last line/);
+  assert.match((await receiver.call('read_messages', { seq })).content[0].text, /\n {6}last line$/);
+});
+
 test('an MCP wait disconnect stops listening and leaves the next message unread', { timeout: 5_000 }, async (t) => {
   const { client, call, json, transport } = await mcpClient(`${hub.localBase}/mcp`);
   t.after(() => client.close());

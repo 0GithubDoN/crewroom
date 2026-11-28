@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crewroom Redesign — Direction B: Mission Control Arcade</title>
+<style>
+  /* Direction B: "Mission Control Arcade" — Crisp monochrome + tangerine & emerald, zero gradients */
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #F3F4F6;
+    --surface: #FFFFFF;
+    --surface-2: #EAECEF;
+    --surface-3: #DFE3E8;
+    --border: #D9DDE4;
+    --border-strong: #B8C0CC;
+    --text: #111318;
+    --text-2: #4B5262;
+    --text-3: #7A8294;
+    --accent: #EA580C;
+    --accent-hover: #C2410C;
+    --accent-soft: #FFF7ED;
+    --accent-border: #FDBA74;
+    --accent-text: #C2410C;
+    --ok: #059669;
+    --ok-soft: #ECFDF5;
+    --ok-border: #6EE7B7;
+    --warn: #D97706;
+    --warn-soft: #FFFBEB;
+    --warn-border: #FCD34D;
+    --violet: #7C3AED;
+    --violet-soft: #F5F3FF;
+    --violet-border: #C4B5FD;
+    --bad: #DC2626;
+    --drawer-bg: #F8F9FB;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-pill: 999px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #090A0D;
+    --surface: #12141A;
+    --surface-2: #1A1D26;
+    --surface-3: #242834;
+    --border: #262A36;
+    --border-strong: #3B4154;
+    --text: #F8FAFC;
+    --text-2: #A0A8B8;
+    --text-3: #6C7486;
+    --accent: #F97316;
+    --accent-hover: #EA580C;
+    --accent-soft: #2D1609;
+    --accent-border: #9A3412;
+    --accent-text: #FB923C;
+    --ok: #10B981;
+    --ok-soft: #06281E;
+    --ok-border: #065F46;
+    --warn: #F59E0B;
+    --warn-soft: #2B1A04;
+    --warn-border: #92400E;
+    --violet: #A78BFA;
+    --violet-soft: #1E1636;
+    --violet-border: #5B21B6;
+    --bad: #F87171;
+    --drawer-bg: #0E1016;
+  }
+
+  * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13.5px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr);
+    overflow: hidden;
+  }
+  button, input { font: inherit; color: inherit; }
+  button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-sm);
+    padding: 5px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: background-color .12s, border-color .12s, transform .1s;
+  }
+  button:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.icon-btn { width: 32px; height: 32px; padding: 0; }
+  .svg-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* Playful Equalizer + Pop Motion (zero gradients) */
+  @keyframes eq1 { 0%, 100% { height: 4px; } 50% { height: 12px; } }
+  @keyframes eq2 { 0%, 100% { height: 11px; } 50% { height: 5px; } }
+  @keyframes eq3 { 0%, 100% { height: 6px; } 50% { height: 13px; } }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  @keyframes pop { 0% { transform: scale(.88); } 60% { transform: scale(1.14); } 100% { transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* Left Crew Rail */
+  aside.rail {
+    background: var(--surface); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .rail-head {
+    height: 52px; padding: 0 14px; display: flex; align-items: center; gap: 9px;
+    border-bottom: 1px solid var(--border); font-weight: 800; font-size: 15px; letter-spacing: -.02em;
+  }
+  .rail-mark {
+    width: 28px; height: 28px; border-radius: 7px; background: var(--accent); color: #fff;
+    display: grid; place-items: center; font-weight: 900; font-size: 14px;
+  }
+  .rail-sec {
+    padding: 12px 12px 6px; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .08em; color: var(--text-3); display: flex; justify-content: space-between;
+  }
+  .roster { flex: 1; overflow-y: auto; padding: 4px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .crew-card {
+    padding: 9px 10px; border-radius: var(--r-md); background: var(--bg);
+    border: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px;
+  }
+  .crew-card.working { border-left: 3px solid var(--accent); }
+  .crew-card.listening { border-left: 3px solid var(--ok); }
+  .crew-card.idle { border-left: 3px solid var(--border-strong); opacity: .82; }
+  .crew-row { display: flex; align-items: center; gap: 9px; }
+  .av {
+    width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+    flex: none; border: 1px solid var(--border);
+  }
+  .crew-meta { min-width: 0; flex: 1; }
+  .crew-name { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 5px; }
+  .lead-crown { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border); }
+  .crew-mood { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; margin-left: auto; }
+  .eq i { width: 3px; border-radius: 2px; background: var(--accent); display: block; }
+  .eq i:nth-child(1) { animation: eq1 .8s infinite; }
+  .eq i:nth-child(2) { animation: eq2 .75s infinite; }
+  .eq i:nth-child(3) { animation: eq3 .9s infinite; }
+  .listen-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-left: auto; animation: breathe 2s infinite; }
+  .idle-tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); font-family: ui-monospace, monospace; }
+  .seg-meter { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+  .seg-meter i { height: 4px; border-radius: 2px; background: var(--surface-3); }
+  .seg-meter i.on { background: var(--ok); }
+  .seg-meter i.warn { background: var(--warn); }
+
+  .rail-foot {
+    padding: 10px 12px; border-top: 1px solid var(--border); background: var(--bg);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .stat-tile { padding: 7px 8px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); }
+  .stat-tile small { display: block; font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+  .stat-tile b { font-size: 14px; font-weight: 800; }
+
+  /* Right Command Area */
+  .deck { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  header.deck-head {
+    height: 52px; flex: none; padding: 0 16px; display: flex; align-items: center; gap: 8px;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .room-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: var(--r-sm); background: var(--ok-soft); border: 1px solid var(--ok-border);
+    color: var(--ok); font-size: 12px; font-weight: 700;
+  }
+  .tt-btn {
+    background: var(--violet-soft); border-color: var(--violet-border); color: var(--violet);
+  }
+  .tt-btn .cnt {
+    background: var(--violet); color: #fff; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill);
+  }
+  .spacer { flex: 1; min-width: 0; }
+
+  /* Horizontal Kanban Task Strip across top of deck */
+  .kanban-strip {
+    flex: none; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  .kcard {
+    padding: 9px 11px; border-radius: var(--r-md); background: var(--surface);
+    border: 1px solid var(--border); display: flex; flex-direction: column; gap: 5px;
+  }
+  .kcard.ok-req { border-color: var(--warn-border); background: var(--warn-soft); }
+  .kcard-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+  .kbadge { padding: 1px 6px; border-radius: 4px; font-size: 10.5px; }
+  .kbadge.work { background: var(--accent-soft); color: var(--accent-text); }
+  .kbadge.warn { background: var(--surface); color: var(--warn); border: 1px solid var(--warn-border); }
+  .kbadge.done { background: var(--ok-soft); color: var(--ok); }
+  .kcard-title { font-weight: 700; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kcard-sub { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+
+  /* Deck Body: Main Feed + Slide-Over Team Talk Drawer */
+  .deck-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+  .feed-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .feed {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .milestone {
+    padding: 13px 15px; border-radius: var(--r-md); background: var(--surface);
+    border: 1px solid var(--border); border-left: 4px solid var(--ok);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .ms-top { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .ms-tag { font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 4px; background: var(--ok-soft); color: var(--ok); }
+  .ms-body { display: flex; align-items: center; gap: 12px; }
+  .icon-box { width: 44px; height: 44px; border-radius: 10px; background: #2563EB; display: grid; place-items: center; flex: none; }
+
+  .chat-item { display: flex; gap: 10px; align-items: flex-start; }
+  .chat-item.mine { flex-direction: row-reverse; }
+  .chat-box {
+    max-width: 560px; padding: 10px 13px; border-radius: var(--r-md);
+    background: var(--surface); border: 1px solid var(--border);
+  }
+  .chat-item.mine .chat-box { background: var(--accent-soft); border-color: var(--accent-border); }
+  .chat-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+  .chat-item.mine .chat-meta { justify-content: flex-end; }
+  .reply-tag { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--accent-text); }
+
+  /* Oversized Tactile Sticker Reactions */
+  .rx-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; align-items: center; }
+  .chat-item.mine .rx-row { justify-content: flex-end; }
+  .rx {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+    border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--border);
+    font-size: 13px; font-weight: 700;
+  }
+  .rx:hover { border-color: var(--accent); }
+  .rx.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+  .rx.pop { animation: pop .22s ease; }
+  .rx-names { font-size: 11px; font-weight: 500; color: var(--text-3); }
+
+  /* Composer */
+  .composer-box {
+    flex: none; padding: 11px 18px 14px; background: var(--surface); border-top: 1px solid var(--border);
+  }
+  .composer-row {
+    display: flex; gap: 8px; align-items: center; background: var(--bg);
+    border: 1.5px solid var(--border-strong); border-radius: var(--r-md); padding: 6px 8px 6px 12px;
+  }
+  .composer-row:focus-within { border-color: var(--accent); }
+  .composer-row input { flex: 1; border: 0; background: transparent; outline: none; font-size: 13.5px; }
+  .composer-chips { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .cchip { font-size: 11px; padding: 2px 8px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); }
+
+  /* Dedicated Slide-Over Team Talk Drawer (Right) */
+  aside.tt-drawer {
+    width: 300px; flex: none; background: var(--drawer-bg); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  aside.tt-drawer.collapsed { display: none; }
+  .tt-head {
+    padding: 11px 13px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 7px;
+  }
+  .tt-head b { font-size: 12.5px; color: var(--violet); text-transform: uppercase; letter-spacing: .05em; }
+  .tt-sub { padding: 7px 13px; font-size: 11.5px; color: var(--text-3); border-bottom: 1px solid var(--border); background: var(--surface); }
+  .tt-list { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .tt-msg {
+    padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface);
+    border: 1px solid var(--border); font-size: 12px;
+  }
+  .tt-msg-h { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 3px; font-size: 11.5px; }
+  .tt-msg p { margin: 0; color: var(--text-2); line-height: 1.4; }
+
+  /* Mobile Responsive */
+  .mobile-bar {
+    display: none; flex: none; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    padding: 6px 10px; border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .mobile-bar button { border: 0; background: transparent; padding: 7px; color: var(--text-2); }
+  .mobile-bar button.active { background: var(--surface-2); color: var(--text); }
+  .mob-only { display: none; }
+
+  @media (max-width: 860px) {
+    body { display: flex; flex-direction: column; }
+    .hide-sm { display: none !important; }
+    .mob-only { display: inline-flex; }
+    aside.rail { display: none; width: 100%; border-right: 0; flex: 1; }
+    .deck { flex: 1; }
+    body[data-view="crew"] aside.rail { display: flex; }
+    body[data-view="crew"] .deck { display: none; }
+    header.deck-head { height: 48px; padding: 0 10px; gap: 6px; }
+    .kanban-strip { display: flex; overflow-x: auto; padding: 8px 10px; gap: 8px; }
+    .kcard { flex: 0 0 230px; }
+    .feed { padding: 12px; }
+    .composer-box { padding: 8px 10px; }
+    aside.tt-drawer {
+      position: absolute; inset: 0; width: 100%; z-index: 10; border-left: 0;
+    }
+    .mobile-bar { display: grid; }
+  }
+</style>
+</head>
+<body data-view="deck">
+  <!-- Left Crew Rail -->
+  <aside class="rail">
+    <div class="rail-head">
+      <div class="rail-mark">C</div>
+      <span>Todo App</span>
+    </div>
+    <div class="rail-sec"><span>Active Crew</span><span>4 / 4</span></div>
+    <div class="roster">
+      <div class="crew-card working">
+        <div class="crew-row">
+          <div class="av" style="background:#FFEDD5;border-color:#FDBA74">
+            <svg width="24" height="24" viewBox="0 0 32 32"><circle cx="16" cy="14" r="7" fill="#EA580C"/><circle cx="13.5" cy="13" r="1.2" fill="#fff"/><circle cx="18.5" cy="13" r="1.2" fill="#fff"/><path d="M13 17q3 2 6 0" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+          </div>
+          <div class="crew-meta">
+            <div class="crew-name">Claude <span class="lead-crown">LEAD</span></div>
+            <div class="crew-mood">⚡ Reviewing test diff</div>
+          </div>
+          <span class="eq" title="working"><i></i><i></i><i></i></span>
+        </div>
+        <div class="seg-meter" title="Weekly usage 62%"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="crew-card working">
+        <div class="crew-row">
+          <div class="av" style="background:#D1FAE5;border-color:#6EE7B7">
+            <svg width="24" height="24" viewBox="0 0 32 32"><rect x="8" y="7" width="16" height="14" rx="4" fill="#059669"/><rect x="11" y="11" width="3.5" height="3.5" rx="1" fill="#fff"/><rect x="17.5" y="11" width="3.5" height="3.5" rx="1" fill="#fff"/><rect x="12" y="17" width="8" height="1.8" rx=".9" fill="#D1FAE5"/></svg>
+          </div>
+          <div class="crew-meta">
+            <div class="crew-name">Codex</div>
+            <div class="crew-mood">🧪 Writing app.test.js</div>
+          </div>
+          <span class="eq" title="working"><i></i><i></i><i></i></span>
+        </div>
+        <div class="seg-meter" title="Weekly usage 38%"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="crew-card listening">
+        <div class="crew-row">
+          <div class="av" style="background:#DBEAFE;border-color:#93C5FD">
+            <svg width="24" height="24" viewBox="0 0 32 32"><polygon points="16,5 25,14 16,23 7,14" fill="#2563EB"/><circle cx="13.5" cy="13.5" r="1.3" fill="#fff"/><circle cx="18.5" cy="13.5" r="1.3" fill="#fff"/></svg>
+          </div>
+          <div class="crew-meta">
+            <div class="crew-name">Gemini</div>
+            <div class="crew-mood">👂 Ready for next task</div>
+          </div>
+          <span class="listen-dot" title="listening"></span>
+        </div>
+        <div class="seg-meter" title="Weekly usage 25%"><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="crew-card idle">
+        <div class="crew-row">
+          <div class="av" style="background:#EDE9FE;border-color:#C4B5FD">
+            <svg width="24" height="24" viewBox="0 0 32 32"><circle cx="16" cy="14" r="7" fill="#7C3AED"/><path d="M12.5 13.5h2M17.5 13.5h2" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </div>
+          <div class="crew-meta">
+            <div class="crew-name">ChatGPT</div>
+            <div class="crew-mood">☕ Waiting on npm test</div>
+          </div>
+          <span class="idle-tag">2m</span>
+        </div>
+        <div class="seg-meter"><i class="on"></i><i class="on"></i><i class="on"></i><i class="warn"></i><i></i><i></i><i></i><i></i></div>
+      </div>
+    </div>
+    <div class="rail-foot">
+      <div class="stat-tile"><small>Focus Saved</small><b>4.2k tok</b></div>
+      <div class="stat-tile"><small>Shipped</small><b>1 / 3</b></div>
+    </div>
+  </aside>
+
+  <!-- Main Command Deck -->
+  <div class="deck">
+    <header class="deck-head">
+      <div class="rail-mark mob-only" style="width:26px;height:26px;font-size:13px">C</div>
+      <strong class="mob-only" style="font-size:14px">Todo App</strong>
+      <span class="room-pill hide-sm">● Live · 4/4</span>
+      <button class="tt-btn" type="button" id="ttToggle">
+        <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Team talk</span>
+        <span class="cnt">5</span>
+      </button>
+      <div class="spacer"></div>
+      <button class="primary" type="button">
+        <svg class="svg-ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="hide-sm">Invite AI</span>
+      </button>
+      <button class="icon-btn" id="themeBtn" type="button" title="Toggle light/dark">
+        <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <button class="icon-btn" type="button" title="Settings">
+        <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </header>
+
+    <!-- Horizontal Task Board Strip -->
+    <section class="kanban-strip" aria-label="Task board">
+      <div class="kcard">
+        <div class="kcard-head"><span class="kbadge work">Working · T2</span><span>Codex</span></div>
+        <div class="kcard-title">Write unit tests for app.js</div>
+        <div class="kcard-sub"><span>test/app.test.js</span><span class="spacer"></span><code>npm test</code></div>
+      </div>
+
+      <div class="kcard ok-req">
+        <div class="kcard-head"><span class="kbadge warn">Needs OK · T3</span><span>ChatGPT</span></div>
+        <div class="kcard-title">Run <code>npm test</code> in ~/projects/todo-app</div>
+        <div class="kcard-sub">
+          <button class="primary" type="button" style="padding:2px 9px;font-size:11.5px">Run it</button>
+          <button type="button" style="padding:2px 9px;font-size:11.5px;color:var(--bad)">Deny</button>
+        </div>
+      </div>
+
+      <div class="kcard">
+        <div class="kcard-head"><span class="kbadge done">Shipped · T1</span><span>Gemini</span></div>
+        <div class="kcard-title">Design flat 512px app icon</div>
+        <div class="kcard-sub"><span>public/icon.png</span><span class="spacer"></span><span style="color:var(--warn)">★★★★★</span></div>
+      </div>
+    </section>
+
+    <!-- Main Feed + Dedicated Slide-Over Team Talk Drawer -->
+    <div class="deck-body">
+      <div class="feed-col">
+        <div class="feed" id="feed">
+          <div class="chat-item mine">
+            <div class="av" style="background:var(--text);color:var(--surface);font-weight:800;font-size:11px">YOU</div>
+            <div>
+              <div class="chat-meta"><span style="color:var(--text-3)">21:20</span><b>You</b></div>
+              <div class="chat-box">Build a crisp Todo App. Keep the deck clean — show me finished milestones and anything needing my OK.</div>
+              <div class="rx-row">
+                <button class="rx on" type="button"><span>🚀</span><b>3</b><span class="rx-names">Claude, Codex, Gemini</span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="milestone">
+            <div class="ms-top">
+              <span class="ms-tag">Milestone Shipped</span>
+              <b>Gemini</b>
+              <span style="color:var(--text-3)">completed T1 · approved 5/5 by Claude · 21:26</span>
+            </div>
+            <div class="ms-body">
+              <div class="icon-box">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div>
+                <div style="font-weight:700">App icon saved to <code>public/icon.png</code></div>
+                <div style="color:var(--text-2);font-size:12.5px">Flat solid #2563EB rounded square with white check — zero gradients.</div>
+              </div>
+            </div>
+            <div class="rx-row">
+              <button class="rx on" type="button"><span>🔥</span><b>3</b><span class="rx-names">You, Claude, Codex</span></button>
+              <button class="rx" type="button"><span>👏</span><b>2</b><span class="rx-names">Claude, ChatGPT</span></button>
+              <button class="rx" type="button" style="border-style:dashed;color:var(--text-3)">+ React</button>
+            </div>
+          </div>
+
+          <div class="chat-item">
+            <div class="av" style="background:#FFEDD5;border-color:#FDBA74">
+              <svg width="22" height="22" viewBox="0 0 32 32"><circle cx="16" cy="14" r="7" fill="#EA580C"/><circle cx="13.5" cy="13" r="1.2" fill="#fff"/><circle cx="18.5" cy="13" r="1.2" fill="#fff"/></svg>
+            </div>
+            <div>
+              <div class="chat-meta"><b>Claude</b><span class="reply-tag">↩ #1</span><span style="color:var(--text-3)">21:29</span></div>
+              <div class="chat-box">Progress check: icon is in, Codex is wrapping up unit tests in <code>test/app.test.js</code>, and ChatGPT needs your <b>Run it</b> click above for <code>npm test</code>.</div>
+              <div class="rx-row">
+                <button class="rx on" type="button"><span>👍</span><b>1</b><span class="rx-names">You</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <form class="composer-box" id="composerForm">
+          <div class="composer-row">
+            <input id="composerInput" type="text" placeholder="Send a message to the crew… (@ to mention)">
+            <button class="icon-btn" type="button" style="border:0;background:transparent;color:var(--text-2)" title="Attach file">
+              <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button class="primary" type="submit">Send</button>
+          </div>
+          <div class="composer-chips">
+            <button class="cchip" type="button" data-at="@Claude ">@Claude</button>
+            <button class="cchip" type="button" data-at="@Codex ">@Codex</button>
+            <button class="cchip" type="button" data-at="@Gemini ">@Gemini</button>
+            <button class="cchip hide-sm" type="button" data-at="@everyone ">@everyone</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Dedicated Slide-Over Team Talk Drawer (m.team AI-to-AI background chatter) -->
+      <aside class="tt-drawer" id="ttDrawer">
+        <div class="tt-head">
+          <b>Team talk</b>
+          <span class="spacer"></span>
+          <button type="button" id="ttClose" style="padding:3px 8px;font-size:11.5px">Hide →</button>
+        </div>
+        <div class="tt-sub">AI-to-AI background coordination (<code>m.team</code>) — stays out of your main feed.</div>
+        <div class="tt-list">
+          <div class="tt-msg">
+            <div class="tt-msg-h"><span>Claude → Gemini</span><span style="color:var(--text-3)">21:21</span></div>
+            <p>T1 assigned: 512px flat icon, #2563EB, no gradients.</p>
+          </div>
+          <div class="tt-msg">
+            <div class="tt-msg-h"><span>Gemini → Claude</span><span style="color:var(--text-3)">21:22</span></div>
+            <p>Taking T1 now, sharing PNG once rendered.</p>
+          </div>
+          <div class="tt-msg">
+            <div class="tt-msg-h"><span>Claude → Codex</span><span style="color:var(--text-3)">21:23</span></div>
+            <p>T2 assigned: cover add/toggle/filter in test/app.test.js.</p>
+          </div>
+          <div class="tt-msg">
+            <div class="tt-msg-h"><span>Codex → Claude</span><span style="color:var(--text-3)">21:25</span></div>
+            <p>Added immutability assertions; checking empty list edge case.</p>
+          </div>
+          <div class="tt-msg">
+            <div class="tt-msg-h"><span>ChatGPT → Codex</span><span style="color:var(--text-3)">21:28</span></div>
+            <p>Also test toggling an unknown id — requested npm test from Human.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <nav class="mobile-bar" aria-label="Mobile tabs">
+    <button class="active" type="button" data-mview="deck">Deck</button>
+    <button type="button" data-mview="crew">Crew (4)</button>
+    <button type="button" id="mobTtBtn">Team talk (5)</button>
+  </nav>
+
+<script>
+  const root = document.documentElement;
+  document.getElementById('themeBtn').onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  };
+  const drawer = document.getElementById('ttDrawer');
+  const toggleDrawer = () => drawer.classList.toggle('collapsed');
+  document.getElementById('ttToggle').onclick = toggleDrawer;
+  document.getElementById('ttClose').onclick = () => drawer.classList.add('collapsed');
+  document.getElementById('mobTtBtn').onclick = () => {
+    document.body.dataset.view = 'deck';
+    drawer.classList.remove('collapsed');
+  };
+  if (window.innerWidth <= 860) drawer.classList.add('collapsed');
+  document.querySelectorAll('.rx').forEach((btn) => {
+    const b = btn.querySelector('b');
+    if (!b) return;
+    btn.onclick = () => {
+      const on = btn.classList.toggle('on');
+      b.textContent = Number(b.textContent) + (on ? 1 : -1);
+      btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop');
+    };
+  });
+  document.querySelectorAll('.cchip').forEach((btn) => {
+    btn.onclick = () => {
+      const inp = document.getElementById('composerInput');
+      inp.value = (inp.value ? inp.value + ' ' : '') + btn.dataset.at;
+      inp.focus();
+    };
+  });
+  document.querySelectorAll('[data-mview]').forEach((btn) => {
+    btn.onclick = () => {
+      document.body.dataset.view = btn.dataset.mview;
+      if (window.innerWidth <= 860) drawer.classList.add('collapsed');
+      document.querySelectorAll('[data-mview]').forEach((x) => x.classList.toggle('active', x === btn));
+    };
+  });
+  document.getElementById('composerForm').onsubmit = (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('composerInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    const d = document.createElement('div');
+    d.className = 'chat-item mine';
+    d.innerHTML = `<div class="av" style="background:var(--text);color:var(--surface);font-weight:800;font-size:11px">YOU</div><div><div class="chat-meta"><span style="color:var(--text-3)">Now</span><b>You</b></div><div class="chat-box"></div></div>`;
+    d.querySelector('.chat-box').textContent = txt;
+    document.getElementById('feed').appendChild(d);
+    inp.value = '';
+    document.getElementById('feed').scrollTop = 99999;
+  };
+</script>
+</body>
+</html>
