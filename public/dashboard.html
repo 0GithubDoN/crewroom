@@ -529,7 +529,7 @@
   #feed {
     flex: 1; min-height: 0; overflow-y: auto; padding: 14px 22px 16px;
     display: flex; flex-direction: column; gap: 10px;
-    width: 100%; max-width: 1060px; margin: 0 auto;
+    width: 100%; max-width: 1180px; margin: 0 auto;
   }
   #older { align-self: center; display: none; margin-bottom: 4px; }
   .day {
@@ -671,7 +671,7 @@
   }
   .needs-wrap.on { display: flex; }
   .needs-pill {
-    width: 100%; max-width: 1020px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    width: 100%; max-width: 1136px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 8px 12px; border-radius: var(--r-md);
     background: var(--surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--warn);
   }
@@ -687,7 +687,7 @@
     position: relative; display: flex; justify-content: center;
   }
   .composer {
-    width: 100%; max-width: 1020px; display: flex; flex-direction: column; gap: 6px;
+    width: 100%; max-width: 1136px; display: flex; flex-direction: column; gap: 6px;
     background: var(--floor); border: 1.5px solid var(--border-strong);
     border-radius: var(--r-md); padding: 8px 10px;
   }
@@ -1535,7 +1535,7 @@ function seatHtml(m) {
     : `${usageRingSvg(m)}<div class="av-core" style="background:${m.avatar ? 'var(--surface-2)' : colorOf(m.name)}">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(initials(m.name))}</div>${m.status === 'working' ? '<div class="pulse-ring"></div>' : ''}${m.status === 'listening' ? `<span class="seat-badge" title="listening">${ICON_EARS}</span>` : m.status === 'working' ? '<span class="seat-badge" title="working">⚡</span>' : ''}`;
   const modelLine = usageShortText(m);
   return `<div class="seat ${m.status}${m.paused ? ' is-paused' : ''}" data-seat="${esc(m.name)}" title="Click to @${esc(m.name)} · Drag a task here to reassign">
-    ${m.unread && !['listening', 'working'].includes(m.status) ? `<span class="seat-unread" title="${m.unread} unread">${m.unread}</span>` : ''}
+    ${m.unread && !['listening', 'working', 'offline'].includes(m.status) ? `<span class="seat-unread" title="${m.unread} unread messages waiting">${m.unread} unread</span>` : ''}
     <button class="seat-more" type="button" data-open-member="${esc(m.name)}" title="Member details &amp; controls">⋯</button>
     <div class="av-ring">${avInner}</div>
     <div class="seat-name" style="color:${m.status === 'offline' ? 'var(--text-3)' : colorOf(m.name)}"><span>${esc(m.name)}</span>${m.role === 'lead' ? '<span class="lead-tag">Lead</span>' : ''}</div>
@@ -1786,9 +1786,16 @@ function renderTalkSheet() {
 
 // ---------------- Briefing Feed (Human-facing only; NEVER m.team) ----------------
 const searchQ = () => ($('chatSearch')?.value || '').trim().toLowerCase();
+function isPendingApprovalNotice(m) {
+  if (m.kind !== 'system') return false;
+  const match = String(m.text || '').match(/wants to run `[\s\S]*` \((C\d+)\)\. Approve or deny it on the dashboard\./);
+  if (!match) return false;
+  return (state?.commands || []).some((c) => c.id === match[1] && c.status === 'pending');
+}
 function matchesFilter(m) {
   if (m.team) return false;
   if (filter === 'all') return true;
+  if (isPendingApprovalNotice(m)) return false;
   if (filter === 'decisions') {
     return m.kind === 'result' || (m.kind === 'system' && !m.quiet) || /\bdecision\b/i.test(m.text || '');
   }
@@ -2092,6 +2099,9 @@ function render() {
 
   // Calm centered NEEDS YOU tray above composer
   const pendingCmds = s.commands.filter((c) => c.status === 'pending');
+  const pendingKey = pendingCmds.map((c) => c.id).join(',');
+  if (render._lastPending !== undefined && render._lastPending !== pendingKey && filter !== 'all') renderFeed(false);
+  render._lastPending = pendingKey;
   $('approvals').classList.toggle('on', pendingCmds.length > 0);
   setHtml($('approvals'), pendingCmds.map((c) => `<div class="needs-pill">
     <span class="needs-dot"></span>
