@@ -4,12 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CLI_PATH, identityPath } from '../src/util.js';
 import { ensureHub, pauseHub, clearPause, stopHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
-const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force', 'team']);
+const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force', 'team', 'dry-run', 'reconnect']);
 
 function parseArgs(argv) {
   const flags = {};
@@ -51,7 +52,7 @@ START A ROOM (in your project folder)
 
 FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
-  crewroom wait --as Claude [--timeout 90]
+  crewroom wait --as Claude [--timeout 90] [--reconnect]
   crewroom say --as Claude [--to Gemini | --team] "message"   (--stdin / --file msg.md for long or code-heavy text)
   crewroom ask --as Claude [--to ChatGPT | --to "Gemini, Codex" | --to auto:image-generation]
                [--kind task|review|fix|question|asset|research] [--details "..."] [--files a.js,b.js]
@@ -60,6 +61,8 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom claim --as Claude src/app.js  crewroom release --as Claude src/app.js
   crewroom share --as Gemini icon.png [--to Claude] ["message"]
   crewroom save --as Claude <fileId> public/icon.png
+  crewroom asset --as Claude <fileId> [--out path] [--force]   download a shared file locally
+  crewroom commit --as Claude <taskId> [--dry-run] [-m "msg"]  (lead) git-add and commit only that task's files
   crewroom status | tasks | history | assets | notes | changes  --as Claude
   crewroom note --as Claude [--decision] "text"
   crewroom away --as Claude ["reason"]   crewroom back --as Claude
@@ -154,7 +157,7 @@ function tokenFor(flags, conn) {
   die('Who are you? Add --as <YourName> (the name you joined with).');
 }
 
-async function api(conn, action, body, token, { retryWait = false, retryMissingUntil = 0, signal } = {}) {
+async function api(conn, action, body, token, { retryWait = false, retryStopped = false, retryMissingUntil = 0, signal } = {}) {
   const headers = { 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
   let res;
@@ -174,6 +177,7 @@ async function api(conn, action, body, token, { retryWait = false, retryMissingU
   if (!res.ok) {
     const message = data.error || `HTTP ${res.status}`;
     if (retryWait && [502, 503, 504].includes(res.status)) throw new WaitConnectionError(message);
+    if (retryWait && retryStopped && (res.status === 410 || res.status === 404)) throw new WaitConnectionError(message);
     if (res.status === 404 && performance.now() < retryMissingUntil) {
       throw new WaitConnectionError(message, retryMissingUntil);
     }
@@ -524,7 +528,7 @@ async function main() {
           }
           const chunkMs = Math.min(Math.max(0, deadline - performance.now()), 280_000);
           const signal = AbortSignal.timeout(Math.ceil(chunkMs + 1_500));
-          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history, text_digest: flags.json ? undefined : true }, { retryWait: true, retryMissingUntil, signal });
+          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history, text_digest: flags.json ? undefined : true }, { retryWait: true, retryStopped: !!flags.reconnect, retryMissingUntil, signal });
           if (r.new_messages.length || r.your_tasks?.length || performance.now() >= deadline) {
             return flags.json ? out(r) : console.log(formatWait(r, { readMessage: (seq) => `crewroom read ${seq}` }));
           }
@@ -611,6 +615,81 @@ async function main() {
     }
     case 'save':
       return out(await call('save_asset', { asset_id: pos[0], path: pos[1] }));
+    case 'asset': {
+      const id = pos[0];
+      if (!id) die('Usage: crewroom asset <id> [--out path] [--force] --as <Name>');
+      const { assets = [] } = await call('list_assets', {});
+      const info = assets.find((a) => a.id === id);
+      if (!info) die(`No shared file with id "${id}".`);
+      const origName = path.basename(String(info.name || id));
+      let dest = flags.out ? path.resolve(String(flags.out)) : path.resolve(process.cwd(), origName);
+      if (flags.out && fs.existsSync(dest) && fs.statSync(dest).isDirectory()) dest = path.join(dest, origName);
+      if (fs.existsSync(dest) && !flags.force) die(`${dest} already exists. Pass --force to overwrite.`);
+      let res;
+      try {
+        res = await fetch(`${conn.base}/assets/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
+      } catch (err) {
+        die(`Cannot download asset (${err.cause?.code || err.message}).`);
+      }
+      if (!res.ok) die(`Download failed (HTTP ${res.status}).`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, buf);
+      return flags.json ? out({ id, name: origName, path: dest, bytes: buf.length }) : console.log(`Saved ${origName} (${buf.length} bytes) to ${dest}`);
+    }
+    case 'commit': {
+      const taskId = pos[0];
+      if (!taskId) die('Usage: crewroom commit <taskId> [--dry-run] [-m "msg"] --as <lead>');
+      const st = await call('status', {});
+      const me = (st.members || []).find((m) => m.name === st.you);
+      const isLead = me?.role === 'lead' || (st.lead?.name && st.you === st.lead.name);
+      const isHuman = !me && Boolean(st.you);
+      if (!isLead && !isHuman) die('Only the lead or the human can run "crewroom commit".');
+
+      const repoDir = st.project_folder || conn.root || process.cwd();
+      const runGit = (args) => {
+        try {
+          return execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        } catch (err) {
+          const stderr = String(err.stderr || err.message || '').trim();
+          die(`git ${args[0]} failed: ${stderr}`);
+        }
+      };
+      let insideGit = false;
+      try {
+        insideGit = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim() === 'true';
+      } catch {}
+      if (!insideGit) die(`${repoDir} is not a git repository.`);
+
+      const td = await call('task_diff', { task_id: taskId });
+      const canonicalId = td.task || String(taskId).toUpperCase();
+      const files = (td.changes || []).map((c) => (typeof c === 'string' ? c : c.file)).filter(Boolean);
+      if (!files.length) die(`${canonicalId} has no recorded file changes to commit.`);
+
+      for (const f of files) {
+        const porcelain = runGit(['status', '--porcelain', '--', f]).trim();
+        if (!porcelain) die(`No git changes in ${f}; refusing to commit ${canonicalId}.`);
+      }
+
+      const { tasks = [] } = await call('list_tasks', { include_done: true });
+      const task = tasks.find((t) => t.id === canonicalId);
+      const msg = flags.m || flags.message || (task?.title ? `${canonicalId}: ${task.title}` : canonicalId);
+
+      if (flags['dry-run']) {
+        if (flags.json) return out({ dry_run: true, task: canonicalId, message: msg, files });
+        console.log(`Dry run (${canonicalId}, not committed):`);
+        console.log(`Message: ${msg}`);
+        console.log(`Files:\n${files.map((f) => `  ${f}`).join('\n')}`);
+        return;
+      }
+
+      runGit(['add', '--', ...files]);
+      runGit(['commit', '-m', msg, '--only', '--', ...files]);
+      const sha = runGit(['rev-parse', '--short', 'HEAD']).trim();
+      if (flags.json) return out({ committed: true, sha, task: canonicalId, message: msg, files });
+      console.log(`Committed ${sha} (${msg})\n${files.map((f) => `  ${f}`).join('\n')}`);
+      return;
+    }
     case 'assets':
       return out(await call('list_assets', {}));
     case 'activity':

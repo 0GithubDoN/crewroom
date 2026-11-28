@@ -58,6 +58,77 @@ test('wait blocks until a message arrives, and mentions are flagged', async () =
   room.close();
 });
 
+test('delivery status advances on written replies and distinguishes live and background waits', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  const seat = () => room.snapshot().members.find((member) => member.id === worker.id);
+  await room.call('join', null, { name: 'No deliveries yet' });
+  const newcomer = room.snapshot().members.find((member) => member.name === 'No deliveries yet');
+  assert.equal(newcomer.lastAckSeq, 0);
+  assert.equal(newcomer.deliveredAt, null);
+  assert.equal(seat().wakeable, 'manual');
+  const priorAck = seat().lastAckSeq;
+
+  const direct = await room.call('send', lead, { to: 'Worker', text: 'direct delivery' });
+  const chatter = await room.call('send', peer, { text: 'skipped chatter' });
+  let wrote;
+  await room.call('wait', worker, { timeout_seconds: 0, delivery: { onWritten: (commit) => { wrote = commit; } } });
+  assert.equal(seat().lastAckSeq, priorAck);
+  wrote();
+  assert.equal(seat().lastAckSeq, direct.seq);
+  assert.equal(typeof seat().deliveredAt, 'number');
+  assert.equal(worker.cursor, chatter.seq);
+
+  await room.call('read_message', worker, { seq: chatter.seq, delivery: { onWritten: (commit) => { wrote = commit; } } });
+  assert.equal(seat().lastAckSeq, direct.seq);
+  wrote();
+  assert.equal(seat().lastAckSeq, chatter.seq);
+  await room.call('read_messages', worker, { before_seq: chatter.seq });
+  assert.equal(seat().lastAckSeq, chatter.seq);
+
+  const controller = new AbortController();
+  const waiting = room.call('wait', worker, { timeout_seconds: 120, background: true, signal: controller.signal });
+  assert.equal(seat().wakeable, 'live');
+  controller.abort();
+  await assert.rejects(waiting, /cancelled/);
+  assert.equal(seat().wakeable, 'background');
+  worker.lastBackgroundWaitAt -= 10 * 60_000;
+  assert.equal(seat().wakeable, 'manual');
+});
+
+test('resume digest prioritizes new work and includes decisions, summary and visible lead commits', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  await room.call('send', lead, { text: 'Previously acknowledged commit 987cab1' });
+  await room.call('wait', worker, { timeout_seconds: 0 });
+  const ack = worker.lastAckSeq;
+  await room.call('update_me', worker, { checkpoint: 'Resume parser work' });
+  const other = (await room.call('ask', lead, { to: peer.name, title: 'Write doc examples' })).task;
+  await room.call('finish_task', peer, { task_id: other.id, result: 'Finished the examples' });
+  const mine = (await room.call('ask', lead, { to: worker.name, title: 'Continue parser' })).task;
+  for (let i = 0; i < 10; i++) {
+    await room.call('note', lead, { kind: 'decision', text: `Decision ${i}: ${'keep it small '.repeat(30)}` });
+  }
+  await room.call('set_summary', lead, { text: 'Parser cleanup is next.' });
+  await room.call('send', lead, { text: 'Pushed abc1234 on PR #15' });
+  await room.call('send', lead, { to: peer.name, text: 'Private commit c0ffee1' });
+
+  const resumed = await room.call('join', null, { token: worker.token });
+  assert.equal(resumed.your_checkpoint, 'Resume parser work');
+  const digest = resumed.while_you_were_away;
+  assert.match(digest.split('\n')[0], new RegExp(`Assigned to you: ${mine.id} Continue parser`));
+  assert.match(digest, new RegExp(`Finished: ${other.id} Write doc examples`));
+  assert.match(digest, /Decision 9/);
+  assert.match(digest, /Lead summary updated/);
+  assert.match(digest, /abc1234/);
+  assert.doesNotMatch(digest, /c0ffee1|987cab1/);
+  assert.ok(digest.length <= 720 && digest.split('\n').length <= 8);
+  assert.equal(worker.lastAckSeq, ack);
+  await room.call('new_chapter', lead, {});
+  const afterChapter = await room.call('join', null, { token: worker.token });
+  assert.equal(afterChapter.while_you_were_away, digest);
+});
+
 test('reassigning a task releases its reservations and wakes both owners', async (t) => {
   const { room, members: [lead, a, b] } = await setup('Claude', 'A', 'B');
   t.after(() => room.close());

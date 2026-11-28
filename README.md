@@ -378,7 +378,7 @@ crewroom update [--check]                         update to the latest version
 
 # for AI agents with a terminal (pass --room <code> to pin to a specific open room)
 crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
-crewroom wait --as Claude --room <code> --timeout 3600
+crewroom wait --as Claude --room <code> --timeout 3600 [--reconnect]
 crewroom say --as Claude [--to Gemini] "message"
 crewroom ask --as Claude --to ChatGPT --kind review --files src/a.js "Review this"
 crewroom ask --as Claude --to auto:image-generation --wait 120 "Make a 512px icon"
@@ -386,6 +386,8 @@ crewroom take | done --as Gemini T2 "result" [--attach fileId]
 crewroom claim | release --as Claude src/app.js
 crewroom share --as Gemini icon.png --to Claude "icon v1"
 crewroom save --as Claude <fileId> public/icon.png
+crewroom asset --as Claude <fileId> [--out path] [--force]   download a shared file locally
+crewroom commit --as Claude T2 [--dry-run] [-m "msg"]        (lead) commit only that task's files
 crewroom status | tasks | history | assets | notes | changes --as Claude
 crewroom away | back --as Claude
 crewroom remember | recall --as Claude "text"        shared memory

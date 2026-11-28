@@ -269,3 +269,113 @@ test('say --stdin keeps backticks, tabs, quotes, Windows paths and Unicode exact
   assert.match(inv.stdout, /Join as: Codex \(a member\)/);
   assert.match(inv.stdout, /Room code: [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/);
 });
+
+test('crewroom asset downloads shared files and refuses overwrite without --force', async () => {
+  const links = JSON.parse((await cli(['start', '--json'])).stdout);
+  const srcFile = path.join(project, 'sample-asset.txt');
+  const payload = 'binary-safe asset content ✓\nline 2\n';
+  fs.writeFileSync(srcFile, payload);
+  const shared = JSON.parse((await cli(['share', '--as', 'Claude', 'sample-asset.txt', '--json'])).stdout);
+  const id = shared.asset.id;
+
+  const dlDir = tmp('crewroom-dl-');
+  const defRes = await cli(['asset', id, '--as', 'Codex', '--room', links.code], { cwd: dlDir });
+  assert.match(defRes.stdout, /Saved sample-asset\.txt/);
+  const defaultOut = path.join(dlDir, 'sample-asset.txt');
+  assert.equal(fs.readFileSync(defaultOut, 'utf8'), payload);
+
+  // Refuses overwrite without --force
+  await assert.rejects(cli(['asset', id, '--as', 'Codex', '--room', links.code], { cwd: dlDir }), { stderr: /already exists.*--force/i });
+
+  // Allows overwrite with --force and custom --out
+  const customOut = path.join(dlDir, 'nested', 'renamed.txt');
+  await cli(['asset', id, '--out', customOut, '--as', 'Codex', '--room', links.code]);
+  assert.equal(fs.readFileSync(customOut, 'utf8'), payload);
+  fs.writeFileSync(defaultOut, 'stale');
+  await cli(['asset', id, '--force', '--as', 'Codex', '--room', links.code], { cwd: dlDir });
+  assert.equal(fs.readFileSync(defaultOut, 'utf8'), payload);
+
+  await assert.rejects(cli(['asset', 'NO_SUCH_ID', '--as', 'Codex', '--room', links.code], { cwd: dlDir }), { stderr: /No shared file/i });
+});
+
+test('crewroom commit stages and commits only the task files in a git repo (lead only)', async (t) => {
+  const git = (args, cwd) => run('git', args, { cwd, windowsHide: true });
+  const repo = tmp('crewroom-git-');
+  await git(['init'], repo);
+  await git(['config', 'user.email', 'test@crewroom.local'], repo);
+  await git(['config', 'user.name', 'Crewroom Test'], repo);
+  fs.writeFileSync(path.join(repo, 'base.txt'), 'init\n');
+  await git(['add', 'base.txt'], repo);
+  await git(['commit', '-m', 'initial'], repo);
+
+  await cli(['start', '--name', 'GitRepo', '--json'], { cwd: repo });
+  t.after(() => cli(['stop'], { cwd: repo }).catch(() => {}));
+  await cli(['join', '--name', 'LeadBot', '--app', 'Claude Code', '--lead'], { cwd: repo });
+  await cli(['join', '--name', 'DevBot', '--app', 'Codex'], { cwd: repo });
+
+  const asked = JSON.parse((await cli(['ask', '--as', 'LeadBot', '--to', 'DevBot', '--files', 'feature.js', 'Add feature', '--json'], { cwd: repo })).stdout);
+  const taskId = asked.task.id;
+  await cli(['take', '--as', 'DevBot', taskId], { cwd: repo });
+  fs.writeFileSync(path.join(repo, 'feature.js'), 'export const ok = true;\n');
+  fs.writeFileSync(path.join(repo, 'unrelated.txt'), 'do not stage me\n');
+  await cli(['done', '--as', 'DevBot', taskId, 'implemented'], { cwd: repo });
+
+  // Non-lead member is refused
+  await assert.rejects(cli(['commit', taskId, '--as', 'DevBot'], { cwd: repo }), { stderr: /Only the lead or the human/i });
+
+  // Dry run prints files and message without creating a commit
+  const dry = await cli(['commit', taskId, '--dry-run', '--as', 'LeadBot'], { cwd: repo });
+  assert.match(dry.stdout, new RegExp(`Message: ${taskId}: Add feature`));
+  assert.match(dry.stdout, /feature\.js/);
+  assert.doesNotMatch(dry.stdout, /unrelated\.txt/);
+  assert.equal((await git(['rev-list', '--count', 'HEAD'], repo)).stdout.trim(), '1');
+
+  // Real commit commits ONLY feature.js; unrelated.txt remains untracked
+  const committed = JSON.parse((await cli(['commit', taskId, '--as', 'LeadBot', '--json'], { cwd: repo })).stdout);
+  assert.equal(committed.committed, true);
+  assert.deepEqual(committed.files, ['feature.js']);
+  assert.equal(committed.message, `${taskId}: Add feature`);
+  assert.equal((await git(['rev-list', '--count', 'HEAD'], repo)).stdout.trim(), '2');
+  assert.equal((await git(['log', '-1', '--pretty=%s'], repo)).stdout.trim(), `${taskId}: Add feature`);
+  assert.deepEqual((await git(['show', '--name-only', '--pretty='], repo)).stdout.trim().split(/\r?\n/), ['feature.js']);
+  assert.match((await git(['status', '--porcelain'], repo)).stdout, /\?\? unrelated\.txt/);
+
+  // Refuses if listed file has no git changes (already committed)
+  await assert.rejects(cli(['commit', taskId, '--as', 'LeadBot'], { cwd: repo }), { stderr: /No git changes in feature\.js/i });
+
+  // Refuses in a non-git folder
+  const nonGit = tmp('crewroom-nongit-');
+  await cli(['start', '--name', 'NoGit', '--json'], { cwd: nonGit });
+  t.after(() => cli(['stop'], { cwd: nonGit }).catch(() => {}));
+  await cli(['join', '--name', 'LeadBot', '--lead'], { cwd: nonGit });
+  await assert.rejects(cli(['commit', 'T1', '--as', 'LeadBot'], { cwd: nonGit }), { stderr: /not a git repository/i });
+});
+
+test('crewroom wait --reconnect survives a room stop and start', { timeout: 25_000 }, async (t) => {
+  const { spawn } = await import('node:child_process');
+  const cwd = tmp('crewroom-reconn-');
+  const links = JSON.parse((await cli(['start', '--name', 'Reconn', '--json'], { cwd })).stdout);
+  t.after(() => cli(['stop'], { cwd }).catch(() => {}));
+  await cli(['join', '--name', 'Alice', '--lead'], { cwd });
+  await cli(['join', '--name', 'Watcher'], { cwd });
+  await cli(['wait', '--as', 'Watcher', '--timeout', '0'], { cwd });
+
+  const child = spawn(process.execPath, [CLI, 'wait', '--as', 'Watcher', '--room', links.code, '--timeout', '15', '--reconnect'], { cwd, env, windowsHide: true });
+  t.after(() => child.kill());
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+
+  await new Promise((r) => setTimeout(r, 300));
+  await cli(['stop'], { cwd });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(child.exitCode, null, `wait --reconnect should stay alive while stopped (stderr: ${stderr})`);
+
+  await cli(['start', '--json'], { cwd });
+  await cli(['say', '--as', 'Alice', '@Watcher back online!'], { cwd });
+  const code = await exited;
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /@Watcher back online!/);
+});

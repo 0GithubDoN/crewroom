@@ -165,7 +165,7 @@ export function createMcpServer(ctx) {
     // Public links go through a tunnel that drops requests after ~100s, so keep those waits shorter.
     act('wait', (a, extra) => {
       const seconds = a.timeout_seconds ?? defaultWait;
-      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), text_digest: true, signal: extra?.signal, delivery: ctx.waitDelivery?.() };
+      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), text_digest: true, signal: extra?.signal, delivery: ctx.messageDelivery?.() };
     }, formatWait),
   );
 
@@ -185,7 +185,7 @@ export function createMcpServer(ctx) {
     { seq: z.number().optional(), limit: z.number().optional(), before_seq: z.number().optional(), from: z.string().optional() },
     RO,
     // Keep message bodies readable, including line breaks and attachments.
-    act((a) => (a.seq ? ['read_message', { seq: a.seq }] : ['read_messages', a]), undefined,
+    act((a) => (a.seq ? ['read_message', { seq: a.seq, delivery: ctx.messageDelivery?.() }] : ['read_messages', { ...a, delivery: ctx.messageDelivery?.() }]), undefined,
       (r) => (r.message ? formatMessage(r.message) : r.messages.length ? r.messages.map(formatMessage).join('\n') : 'No messages.')),
   );
 
@@ -343,7 +343,7 @@ export function createMcpServer(ctx) {
 
   tool(
     'share_file',
-    'Share a file: a generated image (ChatGPT: pass it as "file"), a URL, a project path, base64 or text. Returns an id for get_asset / save_asset.',
+    'Share a file, URL, project path, base64 or text. Local apps can use an absolute path. Pass generated images as "file". Returns an id for get_asset / save_asset.',
     {
       file: z.any().optional().describe('A file from your conversation/sandbox, e.g. a generated image.'),
       url: z.string().optional(),
@@ -364,10 +364,11 @@ export function createMcpServer(ctx) {
           // ChatGPT turns a declared file param into { download_url, file_id, mime_type, file_name }.
           const f = typeof file === 'string' ? { download_url: /^https?:/i.test(file) ? file : null, path: file } : file;
           const urlOf = f.download_url || f.url || f.downloadUrl;
-          if (!urlOf) {
+          if (urlOf) rest.url = urlOf;
+          else if (ctx.local && typeof f.path === 'string' && path.isAbsolute(f.path) && fs.existsSync(f.path)) rest.path = f.path;
+          else {
             throw new RoomError(`Your app passed only a reference (${f.path || f.file_id || 'unknown'}) and no download link, so the file cannot be fetched. Ask the human to drag the file onto the Crewroom dashboard (or save it into the project folder) instead.`);
           }
-          rest.url = urlOf;
           rest.name ||= f.file_name || f.name;
           rest.mime ||= f.mime_type || f.mimeType;
         }

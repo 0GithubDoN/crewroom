@@ -24,7 +24,7 @@ import { pauseHub } from './client.js';
 
 const DASHBOARD = new URL('../public/dashboard.html', import.meta.url);
 const MAX_BODY = 40 * 1024 * 1024;
-const mcpWaitDelivery = new AsyncLocalStorage();
+const mcpMessageDelivery = new AsyncLocalStorage();
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 export class Hub {
@@ -547,6 +547,7 @@ export class Hub {
       const tok = auth.startsWith('Bearer ') ? auth.slice(7).trim() : args.token;
       delete args.token;
       delete args.allowOutside;
+      delete args.delivery;
       if (action === 'share_file' && local) args.allowOutside = true; // only for apps on this computer
       if (req.headers['x-admin-key']) {
         if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong dashboard key.', 403);
@@ -555,7 +556,8 @@ export class Hub {
       if (action === 'join') return sendJson(res, 200, await room.call('join', null, { via: local ? 'cli' : 'http (public link)', ...args, token: tok }));
       const member = room.memberByToken(tok);
       if (!member) throw new RoomError('Missing or unknown token. Join first.', 401);
-      if (action === 'wait') args.delivery = waitDelivery(res);
+      if (['wait', 'read_message', 'read_messages'].includes(action)) args.delivery = messageDelivery(res);
+      if (action === 'wait') args.background = local && Number(args.timeout_seconds) >= 120;
       const result = JSON.stringify(await room.call(action, member, args));
       room.account(member, JSON.stringify(args).length, result.length);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -580,26 +582,27 @@ export class Hub {
     }
 
     const requests = Array.isArray(body) ? body : [body];
-    const isWait = requests.some((message) => message?.method === 'tools/call' && message.params?.name === 'wait_for_updates');
+    const deliversMessages = requests.some((message) => message?.method === 'tools/call' && ['wait_for_updates', 'read_messages'].includes(message.params?.name));
     const handle = (transport) => {
       const run = () => transport.handleRequest(req, res, body);
-      return isWait ? mcpWaitDelivery.run(waitDelivery(res), run) : run();
+      return deliversMessages ? mcpMessageDelivery.run(messageDelivery(res), run) : run();
     };
     if (sid) {
       const s = this.sessions.get(sid);
       if (!s) return sendJson(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
+      if (s.local !== local) return sendJson(res, 403, { jsonrpc: '2.0', error: { code: -32001, message: 'Session belongs to a different connection type' }, id: null });
       s.lastUsed = Date.now();
       return handle(s.transport);
     }
 
     const initializing = req.method === 'POST' && (Array.isArray(body) ? body.some((m) => isInitializeRequest(m)) : isInitializeRequest(body));
-    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait, waitDelivery: () => mcpWaitDelivery.getStore() });
+    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait, messageDelivery: () => mcpMessageDelivery.getStore() });
     let transport;
     if (initializing) {
       transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableJsonResponse: true,
-        onsessioninitialized: (id) => this.sessions.set(id, { transport, server, lastUsed: Date.now() }),
+        onsessioninitialized: (id) => this.sessions.set(id, { transport, server, local, lastUsed: Date.now() }),
       });
       transport.onclose = () => { if (transport.sessionId) this.sessions.delete(transport.sessionId); };
     } else {
@@ -614,15 +617,19 @@ export class Hub {
 
 // ---------------- helpers ----------------
 
-// A wait can update the room's delivery state only after its response was written.
-function waitDelivery(res) {
+// Waits and reads update delivery state only after the response was written.
+function messageDelivery(res) {
   const controller = new AbortController();
+  const commits = [];
   res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  res.once('finish', () => {
+    if (!controller.signal.aborted && res.statusCode < 400) {
+      for (const commit of commits) commit();
+    }
+  });
   return {
     signal: controller.signal,
-    onWritten(commit) {
-      res.once('finish', () => { if (!controller.signal.aborted && res.statusCode < 400) commit(); });
-    },
+    onWritten: (commit) => commits.push(commit),
   };
 }
 

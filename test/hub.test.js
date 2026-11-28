@@ -38,9 +38,9 @@ after(async () => {
   imageServer.close();
 });
 
-async function mcpClient(url) {
+async function mcpClient(url, options) {
   const client = new Client({ name: 'test-client', version: '1.0.0' });
-  const transport = new StreamableHTTPClientTransport(new URL(url));
+  const transport = new StreamableHTTPClientTransport(new URL(url), options);
   await client.connect(transport);
   const call = async (name, args = {}, { ok = true } = {}) => {
     const r = await client.callTool({ name, arguments: args });
@@ -81,6 +81,36 @@ test('REST: join, send, wait, and the human through the admin key', async () => 
   assert.equal((await api('send', { text: 'x' }, { 'x-admin-key': 'wrong' })).status, 403);
 });
 
+test('a long local REST wait exposes live and recent background delivery', { timeout: 5_000 }, async (t) => {
+  const joined = await room.call('join', null, { name: 'Background delivery test', via: 'mcp (local)' });
+  const member = room.memberByToken(joined.your_token);
+  await room.call('wait', member, { timeout_seconds: 0 });
+  const seat = () => room.snapshot().members.find((m) => m.id === member.id);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const listening = new Promise((resolve) => {
+    const observe = () => {
+      if (seat().wakeable !== 'live') return;
+      room.off('change', observe);
+      resolve();
+    };
+    room.on('change', observe);
+    t.after(() => room.off('change', observe));
+  });
+  const response = fetch(`${hub.localBase}/r/${room.code}/api/wait`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${joined.your_token}` },
+    body: JSON.stringify({ timeout_seconds: 120 }),
+    signal: controller.signal,
+  });
+  await listening;
+  const { seq } = await room.call('send', HUMAN, { to: member.name, text: 'Wake this background wait' });
+  const result = await (await response).json();
+  assert.equal(result.new_messages.at(-1).seq, seq);
+  assert.equal(seat().lastAckSeq, seq);
+  assert.equal(seat().wakeable, 'background');
+});
+
 test('MCP read_messages returns compact lines, not JSON', async (t) => {
   const { client, call } = await mcpClient(`${hub.localBase}/mcp`);
   t.after(() => client.close());
@@ -90,6 +120,28 @@ test('MCP read_messages returns compact lines, not JSON', async (t) => {
   assert.match(text, /^#\d+ \d\d:\d\d Reader: line one\n {6}line two$/);
   const seq = Number(text.match(/^#(\d+)/)[1]);
   assert.match((await call('read_messages', { seq })).content[0].text, /^#\d+ .*Reader: line one/);
+});
+
+test('MCP can share an external local file only on a local connection', async (t) => {
+  const file = path.join(tmp('crewroom-external-'), 'scratch.txt');
+  fs.writeFileSync(file, 'safe test fixture');
+  const local = await mcpClient(`${hub.localBase}/mcp`);
+  const remote = await mcpClient(`${hub.localBase}/mcp`, { requestInit: { headers: { 'x-forwarded-for': '192.0.2.4' } } });
+  t.after(() => Promise.all([local.client.close(), remote.client.close()]));
+  await local.call('join_room', { invite: room.code, name: 'Local sharing test' });
+  await remote.call('join_room', { invite: room.code, name: 'Public sharing test' });
+  const shared = local.json(await local.call('share_file', { file: { path: file } })).asset;
+  assert.equal(shared.name, 'scratch.txt');
+  assert.equal(shared.project_path, undefined);
+  const rejected = await remote.call('share_file', { path: file }, { ok: false });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.content[0].text, /outside the project/);
+  const link = path.join(project, 'external-link');
+  fs.symlinkSync(path.dirname(file), link, process.platform === 'win32' ? 'junction' : 'dir');
+  t.after(() => fs.rmSync(link, { force: true }));
+  const linked = await remote.call('share_file', { path: 'external-link/scratch.txt' }, { ok: false });
+  assert.equal(linked.isError, true);
+  assert.match(linked.content[0].text, /outside the project/);
 });
 
 test('dashboard can reassign tasks and member tokens cannot', async () => {
@@ -188,13 +240,14 @@ test('an MCP wait disconnect stops listening and leaves the next message unread'
   assert.doesNotMatch(next.content[0].text, /message after interruption/);
 });
 
-test('an MCP wait commits its cursor only after the response is written', { timeout: 5_000 }, async (t) => {
+test('MCP waits and reads acknowledge messages only after the response is written', { timeout: 5_000 }, async (t) => {
   const { client, transport, call, json } = await mcpClient(`${hub.localBase}/mcp`);
   t.after(() => client.close());
   const joined = json(await call('join_room', { invite: room.code, name: 'Undelivered response' }));
   const member = room.memberByToken(joined.your_token);
   const cursor = member.cursor;
-  await room.call('send', HUMAN, { text: 'message whose response did not finish', to: member.name });
+  const ack = member.lastAckSeq;
+  const { seq } = await room.call('send', HUMAN, { text: 'message whose response did not finish', to: member.name });
 
   const interruptResponse = (req, res) => {
     if (req.headers['x-test-interrupt-response'] !== 'yes') return;
@@ -202,15 +255,19 @@ test('an MCP wait commits its cursor only after the response is written', { time
   };
   hub.server.prependListener('request', interruptResponse);
   t.after(() => hub.server.off('request', interruptResponse));
-  const response = fetch(`${hub.localBase}/mcp`, {
+  const interruptTool = (name, args) => fetch(`${hub.localBase}/mcp`, {
     method: 'POST',
     headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-session-id': transport.sessionId, 'x-test-interrupt-response': 'yes' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 'unwritten-wait', method: 'tools/call', params: { name: 'wait_for_updates', arguments: { timeout_seconds: 0 } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: name, method: 'tools/call', params: { name, arguments: args } }),
   });
-  await assert.rejects(async () => (await response).text());
+  await assert.rejects(async () => (await interruptTool('read_messages', { seq })).text());
+  assert.equal(member.lastAckSeq, ack);
+  await assert.rejects(async () => (await interruptTool('wait_for_updates', { timeout_seconds: 0 })).text());
   assert.equal(member.cursor, cursor);
+  assert.equal(member.lastAckSeq, ack);
   const result = await call('wait_for_updates', { timeout_seconds: 0 });
   assert.match(result.content[0].text, /message whose response did not finish/);
+  assert.equal(member.lastAckSeq, seq);
 });
 
 test('room-scoped MCP rejects an invite for a different room', async (t) => {

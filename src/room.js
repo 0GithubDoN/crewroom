@@ -35,6 +35,7 @@ const now = () => Date.now();
 let backupSeq = 0;
 const WORKING_MS = 5 * 60_000; // "working" if it acted in the room within this time
 const ACTIVE_TASK_MS = 30 * 60_000; // allow an active task to run without room calls
+const BACKGROUND_WAIT_TTL_MS = 10 * 60_000;
 const MAX_BATCH = 25; // messages per wait; the rest stay queued for the next call
 const MAX_MESSAGE_CHARS = 1500; // longer messages are trimmed in wait results (read_message gets all)
 const SUMMARY_NUDGE = 80; // ask the lead for a summary after this many messages
@@ -80,6 +81,17 @@ export class Room extends EventEmitter {
       this.s.commands ||= [];
       this.s.memory ||= [];
       this.s.toolbox ||= {};
+      const legacyDelivery = new Set(Object.values(this.s.members).filter((m) => m.lastAckSeq === undefined).map((m) => m.id));
+      if (legacyDelivery.size) {
+        for (const message of this.s.messages) {
+          for (const id of message.seenBy || []) {
+            if (legacyDelivery.has(id)) {
+              const member = this.s.members[id];
+              member.lastAckSeq = Math.max(member.lastAckSeq || 0, message.seq);
+            }
+          }
+        }
+      }
       for (const c of this.s.commands) if (c.status === 'pending') c.status = 'expired';
       // A check cut short by a restart: report the task as done, with that noted.
       for (const t of Object.values(this.s.tasks)) {
@@ -650,18 +662,20 @@ export class Room extends EventEmitter {
     return parts.join(' | ');
   }
 
-  _markSeen(actor, list) {
-    if (!actor || actor.id === HUMAN_ID) return;
-    let changed = false;
+  _markSeen(actor, list, delivery) {
+    if (this._closed || !actor || actor.id === HUMAN_ID || !list.length) return;
+    if (delivery) {
+      delivery.onWritten(() => this._markSeen(actor, list));
+      return;
+    }
     for (const m of list) {
+      actor.lastAckSeq = Math.max(actor.lastAckSeq || 0, m.seq);
       if (m.kind === 'system' || m.from === actor.id) continue;
       m.seenBy ||= [];
-      if (!m.seenBy.includes(actor.id)) {
-        m.seenBy.push(actor.id);
-        changed = true;
-      }
+      if (!m.seenBy.includes(actor.id)) m.seenBy.push(actor.id);
     }
-    if (changed) this._changed('seen');
+    actor.deliveredAt = now();
+    this._changed('seen');
   }
 
   seenNames(m) {
@@ -670,6 +684,11 @@ export class Room extends EventEmitter {
 
   _relevantFor(member, m) {
     return m.from !== member.id && (m.to === null || m.to === member.id);
+  }
+
+  _wakeable(member) {
+    if (member._waiting > 0) return 'live';
+    return member.lastBackgroundWaitAt && now() - member.lastBackgroundWaitAt < BACKGROUND_WAIT_TTL_MS ? 'background' : 'manual';
   }
 
   // ---------- tasks ----------
@@ -820,7 +839,8 @@ export class Room extends EventEmitter {
     if (abs !== this.projectRoot && !abs.startsWith(this.projectRoot + path.sep)) throw new RoomError('Path is outside the project folder.', 403);
     const relative = path.relative(this.projectRoot, abs).replace(/\\/g, '/') || '.';
     const top = relative.split('/')[0];
-    if (top === PROJECT_DIR || top === '.git') throw new RoomError(`The ${top} folder is managed automatically and cannot be changed with file tools.`, 403);
+    const managedName = process.platform === 'win32' ? top.toLowerCase() : top;
+    if (managedName === PROJECT_DIR || managedName === '.git') throw new RoomError(`The ${top} folder is managed automatically and cannot be changed with file tools.`, 403);
     return { abs, rel: relative };
   }
 
@@ -889,6 +909,7 @@ export class Room extends EventEmitter {
         ...this._modelOf(m),
         role: m.id === this.s.leadId ? 'lead' : 'member', status: this.memberStatus(m), activity: m.activity, lastAction: m.lastAction,
         lastSeen: m.lastSeen, joinedAt: m.joinedAt, listen: this.listenOf(m), usage: this._usageOf(m), unread: this._unread(m),
+        lastAckSeq: m.lastAckSeq || 0, deliveredAt: m.deliveredAt ?? null, wakeable: this._wakeable(m),
         paused: m.paused ? { by: this._nameOf(m.paused.by), reason: m.paused.reason, stopped: m.paused.stopped } : null,
         stats: m.stats || { checks: 0, empty: 0 }, hasCheckpoint: !!m.checkpoint, rank: this._rankOf(m),
         agent: m.agent ? { provider: m.agent.provider, model: m.agent.model, calls: m.agent.calls || 0, tokensIn: m.agent.tokensIn || 0, tokensOut: m.agent.tokensOut || 0 } : undefined,
@@ -965,10 +986,55 @@ export class Room extends EventEmitter {
     };
   }
 
+  _awayDigest(member) {
+    const after = member.lastAckSeq ?? member.cursor ?? 0;
+    // A chapter switch can happen while someone is away. Include its most recent archive.
+    const archived = after < (this.s.chapterStartSeq || 0)
+      ? readJson(path.join(this.dataDir, 'archive', `chapter-${this.s.chapter - 1}.json`), {})?.messages || []
+      : [];
+    const recent = [...archived, ...this.s.messages]
+      .filter((m) => m.seq > after && !m.deleted)
+      .sort((a, b) => b.seq - a.seq);
+    const tasks = new Map();
+    const commits = new Set();
+    const decisions = new Set();
+    for (const m of recent) {
+      const t = m.taskId && this.s.tasks[m.taskId];
+      if (t && !tasks.has(t.id)) {
+        if (m.kind === 'result' && m.text.startsWith(`[${t.id} done]`)) tasks.set(t.id, { t, finished: true });
+        else if (m.kind === 'task' && m.to && m.text.startsWith(`[${t.id} · `)) tasks.set(t.id, { t, to: m.to });
+      }
+      if (decisions.size < 2 && m.from === 'system' && m.to === null && m.text.startsWith('Decision by ')) decisions.add(m.text);
+      if (commits.size >= 4 || m.kind !== 'chat' || m.from !== this.s.leadId || (m.to && m.to !== member.id)) continue;
+      if (!/\b(commit|push\w*|pr|head|merg\w*|build)\b/i.test(m.text)) continue;
+      for (const value of m.text.match(/\b[a-f0-9]{7,64}\b/gi) || []) {
+        if (/[0-9]/.test(value) && /[a-f]/i.test(value)) commits.add(value.toLowerCase().slice(0, 12));
+        if (commits.size >= 4) break;
+      }
+    }
+    const items = [...tasks.values()];
+    const taskLine = (label, matches) => {
+      if (!matches.length) return '';
+      const names = matches.slice(0, 2).map(({ t }) => `${t.id} ${digestLine(t.title, 36)}`);
+      return `${label}: ${names.join(' · ')}${matches.length > 2 ? ` +${matches.length - 2}` : ''}`;
+    };
+    const summary = this.s.summary;
+    const leadSummaryChanged = summary && summary.seq >= after && [this.s.leadId, HUMAN_ID].includes(summary.by);
+    return [
+      taskLine('Assigned to you', items.filter((item) => item.to === member.id)),
+      taskLine('Finished', items.filter((item) => item.finished)),
+      taskLine('Other assignments', items.filter((item) => item.to && item.to !== member.id)),
+      ...decisions,
+      leadSummaryChanged ? 'Lead summary updated.' : '',
+      commits.size ? `Lead commits: ${[...commits].join(', ')}` : '',
+    ].filter(Boolean).map((line) => digestLine(line, 102)).join('\n') || undefined;
+  }
+
   _welcome(member, { resume = false } = {}) {
     // Coming back (e.g. in a fresh conversation): only what it needs to continue, nothing more.
     const pack = resume ? {
       your_checkpoint: member.checkpoint?.text,
+      while_you_were_away: this._awayDigest(member),
       your_tasks: this._tasksFor(member).mine.map((t) => compact({ id: t.id, kind: t.kind, title: t.title, status: t.status, from: t.from })),
       // Context it already read; anything unread still comes with the next wait.
       recent_for_you: this.s.messages.filter((m) => m.seq <= (member.cursor || 0) && this._relevantFor(member, m) && this._concerns(member, m)).slice(-5).map((m) => this._formatMessage(m, member, { maxChars: 300 })),
@@ -1153,7 +1219,7 @@ const ACTIONS = {
       if (this.s.members[id] || id === HUMAN_ID) id = `${id}-${shortId(3).toLowerCase()}`;
       member = {
         id, name, app: app || clientInfo?.name || 'unknown app', model: model ? String(model).slice(0, 60) : undefined, via: via || 'cli', capabilities: toList(capabilities),
-        client: clientInfo, token: randomUUID(), joinedAt: now(), lastSeen: now(), status: 'online', cursor: 0, activity: '',
+        client: clientInfo, token: randomUUID(), joinedAt: now(), lastSeen: now(), status: 'online', cursor: 0, lastAckSeq: 0, activity: '',
       };
       this.s.members[id] = member;
       this._system(`${member.name} joined from ${member.app}${member.model ? ` (${member.model})` : ''}${member.capabilities.length ? `, can: ${member.capabilities.join(', ')}` : ''}.`, null, { quiet: true });
@@ -1210,12 +1276,16 @@ const ACTIONS = {
     };
   },
 
-  async wait(actor, { timeout_seconds = 60, include_history = 0, text_digest = false, signal, delivery } = {}) {
+  async wait(actor, { timeout_seconds = 60, include_history = 0, text_digest = false, background = false, signal, delivery } = {}) {
     if (actor.id === HUMAN_ID) throw new RoomError('The human does not need to wait.');
     const signals = [signal, delivery?.signal].filter((candidate) => candidate instanceof AbortSignal);
     const aborted = () => signals.some((candidate) => candidate.aborted);
     if (aborted()) throw new RoomError('Wait cancelled by the app.', 499);
     const timeoutMs = Math.min(Math.max(Number(timeout_seconds) || 0, 0), MAX_WAIT_SECONDS) * 1000;
+    if (background && timeoutMs > 0) {
+      actor.lastBackgroundWaitAt = now();
+      this._changed('member');
+    }
     // A long wait is split into back-to-back calls (CLI, bridge): those count as one check.
     const continued = timeoutMs > 0 && actor._lastWait?.empty && actor._lastWait.blocked && now() - actor._lastWait.end < 1500;
     // Everything this member could see since its cursor, split into what concerns it and the rest.
@@ -1288,9 +1358,10 @@ const ACTIONS = {
     actor._lastWait = { end: now(), empty: !batch.length, blocked: timeoutMs > 0 };
     this.emit('change', 'member');
 
-    const history = include_history > 0
-      ? this.s.messages.filter((m) => m.seq < (batch[0]?.seq ?? Infinity) && (m.to === null || m.to === actor.id || m.from === actor.id)).slice(-Math.min(include_history, 50)).map((m) => this._formatMessage(m, actor, { maxChars: 400 }))
+    const historyMessages = include_history > 0
+      ? this.s.messages.filter((m) => m.seq < (batch[0]?.seq ?? Infinity) && (m.to === null || m.to === actor.id || m.from === actor.id)).slice(-Math.min(include_history, 50))
       : undefined;
+    const history = historyMessages?.map((m) => this._formatMessage(m, actor, { maxChars: 400 }));
     const tasks = this._tasksFor(actor);
     // What this member already saw of each task (by version, not by clock: two things can
     // happen in the same millisecond).
@@ -1356,7 +1427,7 @@ const ACTIONS = {
         actor.phase = 'working';
         actor.lastAction = 'reading new messages';
       }
-      this._markSeen(actor, batch);
+      this._markSeen(actor, historyMessages?.length ? [...historyMessages, ...batch] : batch);
       this.account(actor, 0, 0, skippedNow.reduce((n, m) => n + m.text.length + 60, 0));
       this.emit('change', 'member');
     };
@@ -1365,7 +1436,7 @@ const ACTIONS = {
     return result;
   },
 
-  read_messages(actor, { limit = 30, before_seq, from } = {}) {
+  read_messages(actor, { limit = 30, before_seq, from, delivery } = {}) {
     let list = this.s.messages;
     if (before_seq) list = list.filter((m) => m.seq < before_seq);
     if (actor.id !== HUMAN_ID) list = list.filter((m) => m.to === null || m.to === actor.id || m.from === actor.id);
@@ -1374,7 +1445,7 @@ const ACTIONS = {
       list = list.filter((m) => m.from === id);
     }
     list = list.slice(-Math.min(Number(limit) || 30, 200));
-    this._markSeen(actor, list);
+    this._markSeen(actor, list, delivery);
     return { messages: list.map((m) => this._formatMessage(m, actor, { maxChars: MAX_MESSAGE_CHARS })) };
   },
 
@@ -1453,10 +1524,10 @@ const ACTIONS = {
     return { seq: m.seq, emoji: e, [removed ? 'removed' : 'added']: true };
   },
 
-  read_message(actor, { seq }) {
+  read_message(actor, { seq, delivery }) {
     const m = this.s.messages.find((x) => x.seq === Number(seq));
     if (!m || (actor.id !== HUMAN_ID && m.to !== null && m.to !== actor.id && m.from !== actor.id)) throw new RoomError(`No message #${seq}.`, 404);
-    this._markSeen(actor, [m]);
+    this._markSeen(actor, [m], delivery);
     return { message: this._formatMessage(m, actor) };
   },
 
@@ -2265,20 +2336,25 @@ const ACTIONS = {
   async share_file(actor, { path: p, url, base64, text, name, mime, message, to, allowOutside = false }) {
     let buffer;
     let projectPath;
-    const outside = p && allowOutside === true && path.isAbsolute(String(p)) && path.relative(this.projectRoot, String(p)).startsWith('..');
-    if (outside) {
-      // A local app sharing a log or scratch file from elsewhere on this computer.
-      const abs = path.resolve(String(p));
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new RoomError(`${abs} does not exist.`, 404);
-      if (fs.statSync(abs).size > MAX_ASSET_BYTES) throw new RoomError('That file is too big to share.');
-      buffer = fs.readFileSync(abs);
+    if (p) {
+      const absolute = path.isAbsolute(String(p)) ? path.resolve(String(p)) : null;
+      const localAbsolute = allowOutside === true && absolute;
+      const requested = absolute && isPathWithin(this.projectRoot, absolute) ? path.relative(this.projectRoot, absolute) || '.' : p;
+      const { abs, rel } = localAbsolute && !isPathWithin(this.projectRoot, absolute)
+        ? { abs: absolute, rel: null }
+        : this.safePath(requested);
+      if (!fs.existsSync(abs)) throw new RoomError(`${rel || abs} does not exist.`, 404);
+      const realRoot = fs.realpathSync(this.projectRoot);
+      const real = fs.realpathSync(abs);
+      const inProject = isPathWithin(realRoot, real);
+      if (!inProject && !localAbsolute) throw new RoomError('Path is outside the project folder.', 403);
+      if (inProject) this.safePath(path.relative(realRoot, real) || '.');
+      const st = fs.statSync(real);
+      if (!st.isFile()) throw new RoomError(`${rel || abs} is not a file.`, 404);
+      if (st.size > MAX_ASSET_BYTES) throw new RoomError('That file is too big to share.', 413);
+      buffer = fs.readFileSync(real);
+      projectPath = inProject ? rel : undefined;
       name ||= path.basename(abs);
-    } else if (p) {
-      const { abs, rel } = this.safePath(p);
-      if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) throw new RoomError(`${rel} does not exist in the project.`, 404);
-      buffer = fs.readFileSync(abs);
-      projectPath = rel;
-      name ||= path.basename(rel);
     } else if (url) {
       try {
         const d = await download(url, { maxBytes: MAX_ASSET_BYTES });
@@ -2363,6 +2439,16 @@ export const RULES = [
 
 function isTeamChat(m, team = m.team) {
   return m.kind === 'chat' && m.from !== HUMAN_ID && m.from !== 'system' && m.to !== HUMAN_ID && (team === true || m.to != null);
+}
+
+function isPathWithin(root, file) {
+  const relative = path.relative(root, file);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function digestLine(value, limit) {
+  const line = String(value).replace(/\s+/g, ' ').trim();
+  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
 function checkTarget(check) {
