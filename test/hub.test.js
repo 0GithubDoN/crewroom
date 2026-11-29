@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Hub } from '../src/hub.js';
 import { HUMAN } from '../src/room.js';
-import { newer, installKind } from '../src/update.js';
+import { newer, installKind, downloadTarball } from '../src/update.js';
 
 process.env.CREWROOM_NO_UPDATE_CHECK = '1'; // no network in tests
 
@@ -672,4 +672,20 @@ test('update: version comparison and how this copy was installed', () => {
   assert.equal(newer('0.9.1', '1.0.0'), false);
   assert.equal(installKind(path.join(process.cwd(), 'bin', 'crewroom.js')), 'git');
   assert.equal(installKind('/usr/lib/node_modules/crewroom/bin/crewroom.js'), 'npm');
+});
+
+test('update: the tarball is downloaded to a local file (npm 12 refuses URL installs)', async (t) => {
+  const payload = Buffer.from('fake-tarball-bytes');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/ok.tgz') { res.writeHead(200); return res.end(payload); }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const file = await downloadTarball(`${base}/ok.tgz`);
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  assert.ok(path.isAbsolute(file) && file.endsWith('.tgz'));
+  assert.deepEqual(fs.readFileSync(file), payload);
+  await assert.rejects(downloadTarball(`${base}/missing.tgz`), /answered 404/);
 });

@@ -2,13 +2,14 @@
 // installed (npm global package, or the portable Windows package), then reconnect the apps.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { CLI_PATH } from './util.js';
 
 export const REPO = '0GithubDoN/crewroom';
 const PACKAGE_URL = `https://raw.githubusercontent.com/${REPO}/main/package.json`;
-const TARBALL = `https://github.com/${REPO}/archive/refs/heads/main.tar.gz`;
+export const TARBALL = `https://github.com/${REPO}/archive/refs/heads/main.tar.gz`;
 
 /** "1.2.10" > "1.2.9" */
 export function newer(a, b) {
@@ -57,7 +58,35 @@ export async function install(kind = installKind()) {
     ].join('; ');
     return run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script]);
   }
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  return run(npm, ['install', '-g', TARBALL], { shell: process.platform === 'win32' });
+  // npm 12 refuses URL installs by default (allow-remote=none), so download the tarball
+  // ourselves and install the local file, which every npm version allows.
+  const file = await downloadTarball();
+  try {
+    if (process.platform === 'win32') {
+      // npm.cmd needs a shell; one quoted command string avoids Node's unescaped-args warning.
+      return await run(`npm.cmd install -g "${file}"`, [], { shell: true });
+    }
+    return await run('npm', ['install', '-g', file]);
+  } finally {
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  }
+}
+
+/** Download the release tarball into a fresh temp folder; returns the file path. */
+export async function downloadTarball(url = TARBALL, { timeoutMs = 120_000, maxBytes = 50 * 1024 * 1024 } = {}) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+  } catch (err) {
+    throw new Error(`Could not download the update (${err.message}).`);
+  }
+  if (!res.ok) throw new Error(`Could not download the update: GitHub answered ${res.status}.`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!buf.length) throw new Error('The downloaded update is empty.');
+  if (buf.length > maxBytes) throw new Error('The downloaded update is unexpectedly large.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-update-'));
+  const file = path.join(dir, 'crewroom.tgz');
+  fs.writeFileSync(file, buf);
+  return file;
 }
 
