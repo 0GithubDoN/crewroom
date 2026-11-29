@@ -674,9 +674,21 @@ async function main() {
       const { tasks = [] } = await call('list_tasks', { include_done: true });
       const task = tasks.find((t) => t.id === canonicalId);
       const msg = flags.m || flags.message || (task?.title ? `${canonicalId}: ${task.title}` : canonicalId);
+      // A file another open task also touches would carry that task's edits into this commit.
+      const shared = [];
+      for (const other of tasks) {
+        if (other.id === canonicalId || ['done', 'cancelled'].includes(other.status)) continue;
+        const theirs = new Set([...(other.files || []), ...(other.changes || []).map((c) => (typeof c === 'string' ? c : c.file))]);
+        const overlap = files.filter((f) => theirs.has(f));
+        if (overlap.length) shared.push({ task: other.id, status: other.status, files: overlap });
+      }
+      if (shared.length && !flags.json) {
+        console.error(`Warning: ${shared.map((s) => `${s.files.join(', ')} also in open ${s.task} (${s.status})`).join('; ')}. Their edits to those files would be committed too.`);
+      }
+      const sharedOut = shared.length ? shared : undefined;
 
       if (flags['dry-run']) {
-        if (flags.json) return out({ dry_run: true, task: canonicalId, message: msg, files });
+        if (flags.json) return out({ dry_run: true, task: canonicalId, message: msg, files, shared_with: sharedOut });
         console.log(`Dry run (${canonicalId}, not committed):`);
         console.log(`Message: ${msg}`);
         console.log(`Files:\n${files.map((f) => `  ${f}`).join('\n')}`);
@@ -686,7 +698,7 @@ async function main() {
       runGit(['add', '--', ...files]);
       runGit(['commit', '-m', msg, '--only', '--', ...files]);
       const sha = runGit(['rev-parse', '--short', 'HEAD']).trim();
-      if (flags.json) return out({ committed: true, sha, task: canonicalId, message: msg, files });
+      if (flags.json) return out({ committed: true, sha, task: canonicalId, message: msg, files, shared_with: sharedOut });
       console.log(`Committed ${sha} (${msg})\n${files.map((f) => `  ${f}`).join('\n')}`);
       return;
     }

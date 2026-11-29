@@ -1052,6 +1052,21 @@ test('share_file reads outside the project only for local apps', async () => {
   assert.equal(r.asset.name, 'syserr.txt');
 });
 
+test('share_file refuses outside-project files while the room is public', async () => {
+  let pub = true;
+  const room = new Room({ projectRoot: tmpProject(), isPublic: () => pub });
+  const claude = room.memberByToken((await room.call('join', null, { name: 'Claude', lead: true })).your_token);
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-o-')), 'secret.txt');
+  fs.writeFileSync(outside, 'secret');
+  await assert.rejects(room.call('share_file', claude, { path: outside, allowOutside: true, message: false }), /public link/i);
+  fs.writeFileSync(path.join(room.projectRoot, 'inside.txt'), 'ok');
+  const inside = await room.call('share_file', claude, { path: 'inside.txt', allowOutside: true, message: false });
+  assert.equal(inside.asset.name, 'inside.txt');
+  pub = false;
+  const r = await room.call('share_file', claude, { path: outside, allowOutside: true, message: false });
+  assert.equal(r.asset.name, 'secret.txt');
+});
+
 test('apps that can wait in the background are told to, right away and after finishing a task', async () => {
   const room = new Room({ projectRoot: tmpProject() });
   const lead = room.memberByToken((await room.call('join', null, { name: 'Claude', via: 'mcp (local)', lead: true })).your_token);

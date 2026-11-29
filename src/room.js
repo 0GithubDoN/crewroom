@@ -2338,6 +2338,10 @@ const ACTIONS = {
     let projectPath;
     if (p) {
       const absolute = path.isAbsolute(String(p)) ? path.resolve(String(p)) : null;
+      // Never while the room is reachable from outside: a public member could ask a local app to leak any file.
+      if (absolute && allowOutside === true && this._isPublic() && !isPathWithin(this.projectRoot, absolute)) {
+        throw new RoomError('Files outside the project cannot be shared while the room has a public link. Copy it into the project first, or turn the public link off.', 403);
+      }
       const localAbsolute = allowOutside === true && absolute;
       const requested = absolute && isPathWithin(this.projectRoot, absolute) ? path.relative(this.projectRoot, absolute) || '.' : p;
       const { abs, rel } = localAbsolute && !isPathWithin(this.projectRoot, absolute)

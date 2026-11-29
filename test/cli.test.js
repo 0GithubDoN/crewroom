@@ -329,6 +329,14 @@ test('crewroom commit stages and commits only the task files in a git repo (lead
   assert.match(dry.stdout, /feature\.js/);
   assert.doesNotMatch(dry.stdout, /unrelated\.txt/);
   assert.equal((await git(['rev-list', '--count', 'HEAD'], repo)).stdout.trim(), '1');
+  assert.doesNotMatch(dry.stderr, /Warning/);
+
+  // Another open task that also lists feature.js gets a warning (stderr) and shared_with (json)
+  const other = JSON.parse((await cli(['ask', '--as', 'LeadBot', '--to', 'DevBot', '--files', 'feature.js', 'Tweak feature', '--json'], { cwd: repo })).stdout).task.id;
+  const dryShared = await cli(['commit', taskId, '--dry-run', '--as', 'LeadBot'], { cwd: repo });
+  assert.match(dryShared.stderr, new RegExp(`Warning: feature\.js also in open ${other}`));
+  const dryJson = JSON.parse((await cli(['commit', taskId, '--dry-run', '--json', '--as', 'LeadBot'], { cwd: repo })).stdout);
+  assert.deepEqual(dryJson.shared_with.map((x) => [x.task, x.files]), [[other, ['feature.js']]]);
 
   // Real commit commits ONLY feature.js; unrelated.txt remains untracked
   const committed = JSON.parse((await cli(['commit', taskId, '--as', 'LeadBot', '--json'], { cwd: repo })).stdout);
