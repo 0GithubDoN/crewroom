@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +13,27 @@ export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', imp
 export const CLI_PATH = fileURLToPath(new URL('../bin/crewroom.js', import.meta.url));
 export const DEFAULT_PORT = 7777;
 export const PROJECT_DIR = '.crewroom';
+
+/** Fingerprint the installed runtime, including dashboard changes at the same version. */
+export function buildStamp() {
+  const base = new URL('../', import.meta.url);
+  const hash = createHash('sha256');
+  const add = (relative) => {
+    hash.update(relative).update('\0').update(fs.readFileSync(new URL(relative, base))).update('\0');
+  };
+  const visit = (relative) => {
+    const entries = fs.readdirSync(new URL(relative, base), { withFileTypes: true });
+    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      const child = relative + entry.name;
+      if (entry.isDirectory()) visit(child + '/');
+      else if (entry.isFile()) add(child);
+    }
+  };
+  add('package.json');
+  for (const directory of ['bin/', 'src/', 'public/']) visit(directory);
+  return hash.digest('hex').slice(0, 16);
+}
 
 /** Global folder for the hub (~/.crewroom). Override with CREWROOM_HOME. */
 /** Where the CLI keeps an agent's token for a room (so `--as Name` works in a terminal). */

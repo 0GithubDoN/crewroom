@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseCodexRollout, parseClaudeTranscript, parseClaudeStatusline, collectUsage } from '../src/usage.js';
+import { parseCodexRollout, parseClaudeTranscript, parseClaudeStatusline, collectUsage, claudeWindow } from '../src/usage.js';
 
 const NOW = Date.parse('2026-10-24T22:00:00Z');
 const codexLines = (cwd) => [
@@ -36,8 +36,23 @@ test('Claude Code transcript: model, context from the last turn, tokens', () => 
   const e = parseClaudeTranscript(jsonl(claudeLines('/p')), 'abc');
   assert.equal(e.model, 'claude-opus-5-5');
   assert.equal(e.cwd, '/p');
-  assert.equal(Math.round(e.contextPct), 25); // 50,010 of 200k
+  // Newer models can have a 1M window: no guessed percentage, just the tokens used.
+  assert.equal(e.contextPct, undefined);
+  assert.equal(e.contextTokens, 50_010);
   assert.equal(e.tokensOut, 700);
+});
+
+test('Claude context window: known 200k families, 1M option, unknown newer models', () => {
+  assert.equal(claudeWindow('claude-sonnet-4-5-20250929'), 200_000);
+  assert.equal(claudeWindow('claude-sonnet-4-20250514'), 200_000);
+  assert.equal(claudeWindow('claude-3-7-sonnet-20250219'), 200_000);
+  assert.equal(claudeWindow('claude-opus-4-1'), 200_000);
+  assert.equal(claudeWindow('claude-opus-4-6'), undefined);
+  assert.equal(claudeWindow('claude-opus-5-5'), undefined);
+  assert.equal(claudeWindow('claude-opus-5-5', 250_000), 1_000_000);
+  assert.equal(claudeWindow('claude-sonnet-4-5[1m]'), 1_000_000);
+  const old = parseClaudeTranscript(jsonl([{ type: 'assistant', cwd: '/p', message: { model: 'claude-sonnet-4-5-20250929', usage: { input_tokens: 50_000 } } }]), 'x');
+  assert.equal(Math.round(old.contextPct), 25);
 });
 
 test('Claude Code status line payload gives the limits', () => {

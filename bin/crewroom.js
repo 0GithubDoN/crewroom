@@ -4,11 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CLI_PATH, identityPath } from '../src/util.js';
-import { ensureHub, runningHub, hubApi, findProjectRoot } from '../src/client.js';
+import { ensureHub, pauseHub, clearPause, stopHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
-const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force']);
+const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force', 'team', 'dry-run', 'reconnect']);
 
 function parseArgs(argv) {
   const flags = {};
@@ -50,8 +52,8 @@ START A ROOM (in your project folder)
 
 FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
-  crewroom wait --as Claude [--timeout 90]
-  crewroom say --as Claude [--to Gemini] "message"      (or --stdin / --file msg.md for long or code-heavy text)
+  crewroom wait --as Claude [--timeout 90] [--reconnect]
+  crewroom say --as Claude [--to Gemini | --team] "message"   (--stdin / --file msg.md for long or code-heavy text)
   crewroom ask --as Claude [--to ChatGPT | --to "Gemini, Codex" | --to auto:image-generation]
                [--kind task|review|fix|question|asset|research] [--details "..."] [--files a.js,b.js]
                [--wait 120] "title"          (--wait: get the result back in the same call)
@@ -59,6 +61,8 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom claim --as Claude src/app.js  crewroom release --as Claude src/app.js
   crewroom share --as Gemini icon.png [--to Claude] ["message"]
   crewroom save --as Claude <fileId> public/icon.png
+  crewroom asset --as Claude <fileId> [--out path] [--force]   download a shared file locally
+  crewroom commit --as Claude <taskId> [--dry-run] [-m "msg"]  (lead) git-add and commit only that task's files
   crewroom status | tasks | history | assets | notes | changes  --as Claude
   crewroom note --as Claude [--decision] "text"
   crewroom away --as Claude ["reason"]   crewroom back --as Claude
@@ -98,6 +102,14 @@ ADVANCED
 `;
 
 class CliExit extends Error {}
+
+class WaitConnectionError extends Error {
+  constructor(message, deadline = Infinity) {
+    super(message);
+    this.deadline = deadline;
+  }
+}
+const WAIT_RETRY_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
 // No process.exit(): on Windows it can trip a libuv assertion while fetch sockets are closing.
 // Set the exit code and unwind; Node exits on its own when nothing is left to do.
 function die(msg) {
@@ -109,23 +121,25 @@ function die(msg) {
 // ---------------- room connection for agent commands ----------------
 
 async function roomConnection(flags) {
-  const invite = flags.url || process.env.CREWROOM_URL;
+  const roomCode = normalizeCode(flags.room);
+  if (flags.room && !roomCode) die('--room must be a room code like ABCD-EFGH-JKLM.');
+  const invite = flags.url || (!roomCode && process.env.CREWROOM_URL);
   if (invite) {
     const m = String(invite).match(/^(https?:\/\/[^/]+)\/r\/([^/]+)/);
-    if (!m) die('--url must be an invite link like http://127.0.0.1:7777/r/ABCD-EFGH-JKLM/join');
-    return { base: `${m[1]}/r/${normalizeCode(m[2])}`, code: normalizeCode(m[2]) };
+    const code = m && normalizeCode(m[2]);
+    if (!code) die('--url must be an invite link like http://127.0.0.1:7777/r/ABCD-EFGH-JKLM/join');
+    if (roomCode && roomCode !== code) die('--room does not match --url. Use the same room for both.');
+    return { base: `${m[1]}/r/${code}`, code };
   }
   // An explicit room, so a command run from another folder never lands in that folder's room.
-  if (flags.room) {
-    const code = normalizeCode(flags.room);
-    if (!code) die('--room must be a room code like ABCD-EFGH-JKLM.');
+  if (roomCode) {
     const hub = await ensureHub();
-    return { base: `http://127.0.0.1:${hub.port}/r/${code}`, code, hub };
+    return { base: `http://127.0.0.1:${hub.port}/r/${roomCode}`, code: roomCode, hub };
   }
   const root = findProjectRoot();
   if (!root) die('No room in this folder. Run "crewroom start" here first, or pass --room <code> (or --url <invite link>).');
   const hub = await ensureHub();
-  const links = await hubApi(hub, 'rooms', { projectRoot: root });
+  const links = await runningRoomLinks(hub, root);
   return { base: `http://127.0.0.1:${hub.port}/r/${links.code}`, code: links.code, root, hub, links };
 }
 
@@ -143,17 +157,32 @@ function tokenFor(flags, conn) {
   die('Who are you? Add --as <YourName> (the name you joined with).');
 }
 
-async function api(conn, action, body, token) {
+async function api(conn, action, body, token, { retryWait = false, retryStopped = false, retryMissingUntil = 0, signal } = {}) {
   const headers = { 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
   let res;
+  let data;
   try {
-    res = await fetch(`${conn.base}/api/${action}`, { method: 'POST', headers, body: JSON.stringify(body || {}) });
+    res = await fetch(`${conn.base}/api/${action}`, { method: 'POST', headers, body: JSON.stringify(body || {}), signal });
+    data = await res.json().catch((err) => {
+      if (err instanceof SyntaxError) return {};
+      throw err;
+    });
   } catch (err) {
-    die(`Cannot reach the room (${err.cause?.code || err.message}).`);
+    const code = err.cause?.code || err.code;
+    const message = `Cannot reach the room (${code || err.message}).`;
+    if (retryWait && (signal?.aborted || WAIT_RETRY_CODES.has(code))) throw new WaitConnectionError(message);
+    die(message);
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) die(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const message = data.error || `HTTP ${res.status}`;
+    if (retryWait && [502, 503, 504].includes(res.status)) throw new WaitConnectionError(message);
+    if (retryWait && retryStopped && (res.status === 410 || res.status === 404)) throw new WaitConnectionError(message);
+    if (res.status === 404 && performance.now() < retryMissingUntil) {
+      throw new WaitConnectionError(message, retryMissingUntil);
+    }
+    die(message);
+  }
   return data;
 }
 
@@ -187,7 +216,7 @@ Crewroom keeps running in the background. "crewroom stop" closes this room.`);
 
 async function cmdStart(flags) {
   const root = path.resolve(flags.project || process.cwd());
-  const hub = await ensureHub({ port: flags.port ? Number(flags.port) : undefined });
+  const hub = await ensureHub({ port: flags.port ? Number(flags.port) : undefined, resume: true });
   let links = await hubApi(hub, 'rooms', { projectRoot: root, name: flags.name, resetAccess: !!flags['new-code'] });
   if (flags.public) {
     console.log('Starting the public link (first time downloads cloudflared, ~20 MB)...');
@@ -203,8 +232,10 @@ async function cmdStart(flags) {
 async function cmdLinks(flags, { open = false } = {}) {
   const root = findProjectRoot();
   if (!root) die('No room in this folder. Run "crewroom start" first.');
-  const hub = await ensureHub();
-  const links = await hubApi(hub, 'rooms', { projectRoot: root });
+  const hub = await ensureHub({ resume: open });
+  const links = open
+    ? await hubApi(hub, 'rooms', { projectRoot: root })
+    : await runningRoomLinks(hub, root);
   if (open) {
     openInBrowser(links.dashboard);
     return console.log(`Opening ${links.dashboard}`);
@@ -233,10 +264,12 @@ The link changes each time the public link restarts. Turn it off with: crewroom 
 }
 
 async function cmdStop(flags) {
-  const hub = await runningHub();
+  const home = homeDir();
+  if (flags.all) pauseHub(home);
+  const hub = await runningHub(home);
   if (!hub) return console.log('Crewroom is not running.');
   if (flags.all) {
-    await hubApi(hub, 'shutdown', {});
+    await stopHub(hub, home);
     return console.log('Crewroom stopped.');
   }
   const root = findProjectRoot();
@@ -340,13 +373,19 @@ async function cmdUpdate(flags) {
   console.log(newer(latest, VERSION) ? `Update available: ${VERSION} → ${latest}` : `Reinstalling ${latest}...`);
   if (flags.check) return console.log('Run "crewroom update" to install it.');
   const kind = installKind();
+  if (kind === 'git') return install(kind);
   // Stop the background hub first, so its files can be replaced. Rooms are saved and reopen.
-  const hub = await runningHub().catch(() => null);
-  if (hub) await hubApi(hub, 'shutdown', {}).catch(() => {});
+  const home = homeDir();
+  const pause = pauseHub(home, 10 * 60_000);
+  const hub = await runningHub(home);
+  if (hub) await stopHub(hub, home);
   console.log(kind === 'portable' ? 'Downloading the Windows package...' : 'Installing with npm...');
   try {
     await install(kind);
+    await ensureHub({ home, resume: true });
   } catch (err) {
+    // Don't leave apps blocked for 10 minutes: bring back whatever build is installed, or lift the pause.
+    await ensureHub({ home, resume: true }).catch(() => clearPause(home, pause));
     die(`Update failed: ${err.message}`);
   }
   if (kind === 'npm') {
@@ -358,7 +397,7 @@ async function cmdUpdate(flags) {
       child.on('error', resolve);
     });
   }
-  console.log(`\nUpdated to ${latest}. Restart your AI apps; your rooms open again with "crewroom start" (or "crewroom open").`);
+  console.log(`\nUpdated to ${latest}. The hub is running. Restart your AI apps to load the updated connector.`);
 }
 
 async function cmdDoctor() {
@@ -400,7 +439,7 @@ async function main() {
       const root = findProjectRoot();
       if (!root) die('No room in this folder. Run "crewroom start" first.');
       const hub = await ensureHub();
-      const links = await hubApi(hub, 'rooms', { projectRoot: root });
+      const links = await runningRoomLinks(hub, root);
       const params = new URLSearchParams({ key: new URL(links.dashboard).searchParams.get('key'), role: flags.lead ? 'lead' : 'member' });
       if (flags.name || pos[0]) params.set('name', flags.name || pos[0]);
       if (flags.resume) params.set('resume', '1');
@@ -452,8 +491,8 @@ async function main() {
   }
 
   const token = tokenFor(flags, conn);
-  const call = async (action, body) => {
-    const r = await api(conn, action, body, token);
+  const call = async (action, body, options) => {
+    const r = await api(conn, action, body, token, options);
     if (r?.warning) console.error(`crewroom warning: ${r.warning}`);
     return r;
   };
@@ -471,20 +510,44 @@ async function main() {
 
   switch (cmd) {
     case 'wait': {
-      let remaining = Number(flags.timeout ?? 90);
-      let r;
-      do {
-        const chunk = Math.min(remaining, 280);
-        r = await call('wait', { timeout_seconds: chunk, include_history: Number(flags.history || 0) });
-        remaining -= chunk;
-      } while (!r.new_messages.length && !r.your_tasks?.length && remaining > 0);
-      return flags.json ? out(r) : console.log(formatWait(r));
+      const seconds = Number(flags.timeout ?? 90);
+      if (!Number.isFinite(seconds) || seconds < 0) die('--timeout must be a nonnegative number of seconds.');
+      const deadline = performance.now() + seconds * 1000;
+      const history = Number(flags.history || 0);
+      let retries = 0;
+      let retryMissingUntil = 0;
+      for (;;) {
+        try {
+          // Local room codes follow the running hub even if its port changes. Never reopen a room.
+          if (retries && conn.hub) {
+            const hub = await runningHub();
+            if (!hub) throw new WaitConnectionError('The Crewroom hub is unavailable.');
+            if (hub.hubId !== conn.hub.hubId) retryMissingUntil = performance.now() + 30_000;
+            conn.hub = hub;
+            conn.base = `http://127.0.0.1:${hub.port}/r/${conn.code}`;
+          }
+          const chunkMs = Math.min(Math.max(0, deadline - performance.now()), 280_000);
+          const signal = AbortSignal.timeout(Math.ceil(chunkMs + 1_500));
+          const r = await call('wait', { timeout_seconds: chunkMs / 1000, include_history: history, text_digest: flags.json ? undefined : true }, { retryWait: true, retryStopped: !!flags.reconnect, retryMissingUntil, signal });
+          if (r.new_messages.length || r.your_tasks?.length || performance.now() >= deadline) {
+            return flags.json ? out(r) : console.log(formatWait(r, { readMessage: (seq) => `crewroom read ${seq}` }));
+          }
+          retries = 0;
+        } catch (err) {
+          if (!(err instanceof WaitConnectionError)) throw err;
+          const remaining = Math.min(deadline, err.deadline) - performance.now();
+          const backoff = Math.min(1000 * 2 ** retries, 30_000);
+          if (remaining > 0) await delay(Math.min(backoff, remaining));
+          if (remaining <= backoff) die(`Could not reconnect. ${err.message}`);
+          retries++;
+        }
+      }
     }
     case 'say':
     case 'send': {
       const body = await longText(text);
       if (!body) die('Nothing to say. Give the text, or use --stdin / --file <path>.');
-      return out(await call('send', { text: body, to: flags.to, attachments: flags.attach }));
+      return out(await call('send', { text: body, to: flags.to, team: flags.team, attachments: flags.attach }));
     }
     case 'ask': {
       if (!text) die('Usage: crewroom ask --to <member> "title" [--details "..." | --stdin | --file <path>]');
@@ -552,6 +615,93 @@ async function main() {
     }
     case 'save':
       return out(await call('save_asset', { asset_id: pos[0], path: pos[1] }));
+    case 'asset': {
+      const id = pos[0];
+      if (!id) die('Usage: crewroom asset <id> [--out path] [--force] --as <Name>');
+      const { assets = [] } = await call('list_assets', {});
+      const info = assets.find((a) => a.id === id);
+      if (!info) die(`No shared file with id "${id}".`);
+      const origName = path.basename(String(info.name || id));
+      let dest = flags.out ? path.resolve(String(flags.out)) : path.resolve(process.cwd(), origName);
+      if (flags.out && fs.existsSync(dest) && fs.statSync(dest).isDirectory()) dest = path.join(dest, origName);
+      if (fs.existsSync(dest) && !flags.force) die(`${dest} already exists. Pass --force to overwrite.`);
+      let res;
+      try {
+        res = await fetch(`${conn.base}/assets/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
+      } catch (err) {
+        die(`Cannot download asset (${err.cause?.code || err.message}).`);
+      }
+      if (!res.ok) die(`Download failed (HTTP ${res.status}).`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, buf);
+      return flags.json ? out({ id, name: origName, path: dest, bytes: buf.length }) : console.log(`Saved ${origName} (${buf.length} bytes) to ${dest}`);
+    }
+    case 'commit': {
+      const taskId = pos[0];
+      if (!taskId) die('Usage: crewroom commit <taskId> [--dry-run] [-m "msg"] --as <lead>');
+      const st = await call('status', {});
+      const me = (st.members || []).find((m) => m.name === st.you);
+      const isLead = me?.role === 'lead' || (st.lead?.name && st.you === st.lead.name);
+      const isHuman = !me && Boolean(st.you);
+      if (!isLead && !isHuman) die('Only the lead or the human can run "crewroom commit".');
+
+      const repoDir = st.project_folder || conn.root || process.cwd();
+      const runGit = (args) => {
+        try {
+          return execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        } catch (err) {
+          const stderr = String(err.stderr || err.message || '').trim();
+          die(`git ${args[0]} failed: ${stderr}`);
+        }
+      };
+      let insideGit = false;
+      try {
+        insideGit = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim() === 'true';
+      } catch {}
+      if (!insideGit) die(`${repoDir} is not a git repository.`);
+
+      const td = await call('task_diff', { task_id: taskId });
+      const canonicalId = td.task || String(taskId).toUpperCase();
+      const files = (td.changes || []).map((c) => (typeof c === 'string' ? c : c.file)).filter(Boolean);
+      if (!files.length) die(`${canonicalId} has no recorded file changes to commit.`);
+
+      for (const f of files) {
+        const porcelain = runGit(['status', '--porcelain', '--', f]).trim();
+        if (!porcelain) die(`No git changes in ${f}; refusing to commit ${canonicalId}.`);
+      }
+
+      const { tasks = [] } = await call('list_tasks', { include_done: true });
+      const task = tasks.find((t) => t.id === canonicalId);
+      const msg = flags.m || flags.message || (task?.title ? `${canonicalId}: ${task.title}` : canonicalId);
+      // A file another open task also touches would carry that task's edits into this commit.
+      const shared = [];
+      for (const other of tasks) {
+        if (other.id === canonicalId || ['done', 'cancelled'].includes(other.status)) continue;
+        const theirs = new Set([...(other.files || []), ...(other.changes || []).map((c) => (typeof c === 'string' ? c : c.file))]);
+        const overlap = files.filter((f) => theirs.has(f));
+        if (overlap.length) shared.push({ task: other.id, status: other.status, files: overlap });
+      }
+      if (shared.length && !flags.json) {
+        console.error(`Warning: ${shared.map((s) => `${s.files.join(', ')} also in open ${s.task} (${s.status})`).join('; ')}. Their edits to those files would be committed too.`);
+      }
+      const sharedOut = shared.length ? shared : undefined;
+
+      if (flags['dry-run']) {
+        if (flags.json) return out({ dry_run: true, task: canonicalId, message: msg, files, shared_with: sharedOut });
+        console.log(`Dry run (${canonicalId}, not committed):`);
+        console.log(`Message: ${msg}`);
+        console.log(`Files:\n${files.map((f) => `  ${f}`).join('\n')}`);
+        return;
+      }
+
+      runGit(['add', '--', ...files]);
+      runGit(['commit', '-m', msg, '--only', '--', ...files]);
+      const sha = runGit(['rev-parse', '--short', 'HEAD']).trim();
+      if (flags.json) return out({ committed: true, sha, task: canonicalId, message: msg, files, shared_with: sharedOut });
+      console.log(`Committed ${sha} (${msg})\n${files.map((f) => `  ${f}`).join('\n')}`);
+      return;
+    }
     case 'assets':
       return out(await call('list_assets', {}));
     case 'activity':

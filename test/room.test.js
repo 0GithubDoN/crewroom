@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Room, HUMAN } from '../src/room.js';
-import { formatWait } from '../src/format.js';
+import { formatWait, formatMessage } from '../src/format.js';
 
 const tmpProject = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-p-'));
@@ -55,6 +56,201 @@ test('wait blocks until a message arrives, and mentions are flagged', async () =
   assert.equal(r.new_messages.at(-1).text, 'ping @B');
   assert.equal(r.new_messages.at(-1).mentions_you, true);
   room.close();
+});
+
+test('delivery status advances on written replies and distinguishes live and background waits', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  const seat = () => room.snapshot().members.find((member) => member.id === worker.id);
+  await room.call('join', null, { name: 'No deliveries yet' });
+  const newcomer = room.snapshot().members.find((member) => member.name === 'No deliveries yet');
+  assert.equal(newcomer.lastAckSeq, 0);
+  assert.equal(newcomer.deliveredAt, null);
+  assert.equal(seat().wakeable, 'manual');
+  const priorAck = seat().lastAckSeq;
+
+  const direct = await room.call('send', lead, { to: 'Worker', text: 'direct delivery' });
+  const chatter = await room.call('send', peer, { text: 'skipped chatter' });
+  let wrote;
+  await room.call('wait', worker, { timeout_seconds: 0, delivery: { onWritten: (commit) => { wrote = commit; } } });
+  assert.equal(seat().lastAckSeq, priorAck);
+  wrote();
+  assert.equal(seat().lastAckSeq, direct.seq);
+  assert.equal(typeof seat().deliveredAt, 'number');
+  assert.equal(worker.cursor, chatter.seq);
+
+  await room.call('read_message', worker, { seq: chatter.seq, delivery: { onWritten: (commit) => { wrote = commit; } } });
+  assert.equal(seat().lastAckSeq, direct.seq);
+  wrote();
+  assert.equal(seat().lastAckSeq, chatter.seq);
+  await room.call('read_messages', worker, { before_seq: chatter.seq });
+  assert.equal(seat().lastAckSeq, chatter.seq);
+
+  const controller = new AbortController();
+  const waiting = room.call('wait', worker, { timeout_seconds: 120, background: true, signal: controller.signal });
+  assert.equal(seat().wakeable, 'live');
+  controller.abort();
+  await assert.rejects(waiting, /cancelled/);
+  assert.equal(seat().wakeable, 'background');
+  worker.lastBackgroundWaitAt -= 10 * 60_000;
+  assert.equal(seat().wakeable, 'manual');
+});
+
+test('resume digest prioritizes new work and includes decisions, summary and visible lead commits', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  await room.call('send', lead, { text: 'Previously acknowledged commit 987cab1' });
+  await room.call('wait', worker, { timeout_seconds: 0 });
+  const ack = worker.lastAckSeq;
+  await room.call('update_me', worker, { checkpoint: 'Resume parser work' });
+  const other = (await room.call('ask', lead, { to: peer.name, title: 'Write doc examples' })).task;
+  await room.call('finish_task', peer, { task_id: other.id, result: 'Finished the examples' });
+  const mine = (await room.call('ask', lead, { to: worker.name, title: 'Continue parser' })).task;
+  for (let i = 0; i < 10; i++) {
+    await room.call('note', lead, { kind: 'decision', text: `Decision ${i}: ${'keep it small '.repeat(30)}` });
+  }
+  await room.call('set_summary', lead, { text: 'Parser cleanup is next.' });
+  await room.call('send', lead, { text: 'Pushed abc1234 on PR #15' });
+  await room.call('send', lead, { to: peer.name, text: 'Private commit c0ffee1' });
+
+  const resumed = await room.call('join', null, { token: worker.token });
+  assert.equal(resumed.your_checkpoint, 'Resume parser work');
+  const digest = resumed.while_you_were_away;
+  assert.match(digest.split('\n')[0], new RegExp(`Assigned to you: ${mine.id} Continue parser`));
+  assert.match(digest, new RegExp(`Finished: ${other.id} Write doc examples`));
+  assert.match(digest, /Decision 9/);
+  assert.match(digest, /Lead summary updated/);
+  assert.match(digest, /abc1234/);
+  assert.doesNotMatch(digest, /c0ffee1|987cab1/);
+  assert.ok(digest.length <= 720 && digest.split('\n').length <= 8);
+  assert.equal(worker.lastAckSeq, ack);
+  await room.call('new_chapter', lead, {});
+  const afterChapter = await room.call('join', null, { token: worker.token });
+  assert.equal(afterChapter.while_you_were_away, digest);
+});
+
+test('reassigning a task releases its reservations and wakes both owners', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('Claude', 'A', 'B');
+  t.after(() => room.close());
+  const { task } = await room.call('ask', lead, {
+    to: 'A', title: 'Fix parser', details: 'Handle empty records', files: ['index.js'], done_when: 'Empty records parse',
+  });
+  const { task: other } = await room.call('ask', lead, { to: 'A', title: 'Update the guide', files: ['guide.md'] });
+  await room.call('take_task', a, { task_id: task.id });
+  await room.call('take_task', a, { task_id: other.id });
+  await room.call('claim_file', a, { path: 'scratch.txt' });
+  await room.call('claim_file', a, { path: 'index.js', note: 'Parsing changes' });
+  await room.call('wait', a, { timeout_seconds: 0 });
+  assert.ok(room.s.tasks[task.id].startedAt);
+
+  await assert.rejects(room.call('reassign_task', HUMAN, { task_id: task.id, to: 'unknown' }), /No member named/);
+  assert.equal(room.s.tasks[task.id].owner, a.id);
+  const moved = await room.call('reassign_task', HUMAN, { task_id: task.id, to: b.name });
+  assert.equal(moved.task.status, 'assigned');
+  assert.equal(moved.task.assigned_to, 'B');
+  assert.equal(moved.task.owner, 'B');
+  assert.equal(room.s.tasks[task.id].startedAt, undefined);
+  assert.equal(room.s.claims['index.js'], undefined);
+  assert.equal(room.s.claims['guide.md'].taskId, other.id);
+  assert.equal(room.s.claims['scratch.txt'].memberId, a.id);
+  await assert.rejects(room.call('finish_task', a, { task_id: task.id, result: 'stale result' }), /belongs to B/);
+
+  const oldWait = await room.call('wait', a, { timeout_seconds: 0 });
+  assert.ok(oldWait.new_messages.some((m) => m.task_id === task.id && /reassigned to B/i.test(m.text)));
+  assert.ok(!oldWait.your_tasks.some((m) => m.id === task.id));
+  const newWait = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(newWait.new_messages.some((m) => m.task_id === task.id && /Handle empty records/.test(m.text) && /Empty records parse/.test(m.text)));
+  assert.ok(newWait.your_tasks.some((m) => m.id === task.id && m.status === 'assigned'));
+  assert.match((await room.call('team_log', HUMAN, { about: task.id })).entries.join('\n'), /reassigned T1 from A to B/i);
+
+  await room.call('take_task', b, { task_id: task.id });
+  await room.call('finish_task', b, { task_id: task.id, result: 'Fixed' });
+  await assert.rejects(room.call('reassign_task', HUMAN, { task_id: task.id, to: 'A' }), /done/);
+});
+
+test('task results attribute claimed files and tracked edits to the right owner', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('Claude', 'A', 'B');
+  t.after(() => room.close());
+  const scoped = path.join(room.projectRoot, 'src');
+  fs.mkdirSync(scoped);
+  fs.writeFileSync(path.join(scoped, 'shared.js'), 'shared baseline\n');
+  fs.writeFileSync(path.join(scoped, 'terminal.js'), 'terminal baseline\n');
+  await room.call('claim_file', b, { path: 'src/terminal.js' });
+  const { task } = await room.call('ask', lead, { to: 'A', title: 'Update source', files: ['src'] });
+  await room.call('take_task', a, { task_id: task.id });
+  await room.call('write_file', a, { path: 'extra.js', content: 'tracked new file\n' });
+  await room.call('edit_file', a, { path: 'index.js', old_text: 'hello', new_text: 'tracked edit' });
+  await room.call('claim_file', b, { path: 'src/shared.js' });
+  await room.call('write_file', b, { path: 'src/shared.js', content: 'peer edit\n' });
+  await room.call('release_file', b, { path: 'src/shared.js' });
+  fs.writeFileSync(path.join(scoped, 'terminal.js'), 'peer terminal edit\n');
+  await room.call('release_file', b, { path: 'src/terminal.js' });
+  const modified = new Date(room.s.tasks[task.id].startedAt + 1000);
+  fs.utimesSync(path.join(scoped, 'shared.js'), modified, modified);
+  fs.writeFileSync(path.join(room.projectRoot, 'untracked.txt'), 'external edit\n');
+  fs.utimesSync(path.join(room.projectRoot, 'untracked.txt'), modified, modified);
+  await room.call('finish_task', a, { task_id: task.id, result: 'Updated source' });
+
+  const result = (await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.find((m) => m.kind === 'result' && m.task_id === task.id);
+  assert.match(result.text, /\nChanged: extra\.js \(\+1 −0\), index\.js \(\+1 −1\)\nAlso changed \(not by this task\): src\/shared\.js, src\/terminal\.js, untracked\.txt/);
+  const { changes, also_changed } = await room.call('task_diff', lead, { task_id: task.id });
+  assert.deepEqual(changes.map((c) => c.file), ['extra.js', 'index.js']);
+  assert.deepEqual(also_changed, ['src/shared.js', 'src/terminal.js', 'untracked.txt']);
+});
+
+test('team chat reaches its AI audience and is flagged in dashboard messages', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('LeadBot', 'A', 'B');
+  t.after(() => room.close());
+  const direct = await room.call('send', a, { to: 'lead', text: 'direct coordination' });
+  const team = await room.call('send', a, { team: true, text: 'team coordination' });
+  const publicMessage = await room.call('send', a, { text: 'public result' });
+  const toHuman = await room.call('send', a, { to: 'human', team: true, text: 'question for the owner' });
+  const fromHuman = await room.call('send', HUMAN, { to: 'A', team: true, text: 'owner reply' });
+  await room.call('set_summary', lead, { text: 'lead summary' });
+  const { task } = await room.call('ask', lead, { to: 'B', title: 'Review the draft' });
+  await room.call('finish_task', b, { task_id: task.id, result: 'Reviewed' });
+  await room.call('review_task', lead, { task_id: task.id, verdict: 'approve' });
+
+  const leadWait = await room.call('wait', lead, { timeout_seconds: 0 });
+  assert.ok(leadWait.new_messages.some((m) => m.seq === direct.seq));
+  const bWait = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(bWait.new_messages.some((m) => m.seq === team.seq), 'a team broadcast reaches members in focus mode');
+  assert.ok(!bWait.new_messages.some((m) => [direct.seq, publicMessage.seq, toHuman.seq].includes(m.seq)));
+  await assert.rejects(room.call('read_message', b, { seq: direct.seq }), /No message/);
+  assert.equal((await room.call('read_message', b, { seq: team.seq })).message.text, 'team coordination');
+  assert.equal((await room.call('read_message', HUMAN, { seq: team.seq })).message.text, 'team coordination');
+
+  assert.equal(room.s.messages.find((m) => m.seq === team.seq).team, true);
+  assert.equal(room.s.messages.find((m) => m.seq === direct.seq).team, true);
+  const flagged = (messages) => messages.filter((m) => m.team).map((m) => m.seq);
+  assert.deepEqual(flagged(room.dashboardMessages()), [direct.seq, team.seq]);
+  assert.deepEqual(flagged(room.snapshot().messages), [direct.seq, team.seq]);
+  assert.deepEqual(flagged(room.dashboardMessages({ before: fromHuman.seq })), [direct.seq, team.seq]);
+
+  delete room.s.messages.find((m) => m.seq === direct.seq).team; // Older saved messages have no flag.
+  assert.deepEqual(flagged(room.dashboardMessages()), [direct.seq, team.seq]);
+});
+
+test('text waits preview team chatter on one line and keep messages addressed to you in full', async (t) => {
+  const { room, members: [lead, a, b] } = await setup('LeadBot', 'A', 'B');
+  t.after(() => room.close());
+  await room.call('update_settings', HUMAN, { humanName: 'Project Owner' });
+  const text = `first line\n${'x'.repeat(200)}\nlast line`;
+  const long = await room.call('send', b, { team: true, text });
+  const short = await room.call('send', b, { team: true, text: 'two\n short lines' });
+  const direct = await room.call('send', lead, { to: 'A', text });
+  const humanText = `${text}\n${'h'.repeat(8000)}\nhuman ending`;
+  const human = await room.call('send', HUMAN, { text: humanText });
+  const { task } = await room.call('ask', lead, { to: 'A', title: 'Read the instructions', details: text });
+
+  const plain = formatWait(await room.call('wait', a, { timeout_seconds: 0, text_digest: true }));
+  const line = (seq) => plain.split('\n').find((s) => s.startsWith(`#${seq} `));
+  assert.equal(line(long.seq)?.split(' B: ')[1], `first line ${'x'.repeat(109)}…(read_messages seq=${long.seq})`);
+  assert.ok(line(short.seq)?.endsWith(' B: two short lines'));
+  assert.match(plain, new RegExp(`#${direct.seq} .*LeadBot -> A: first line\\n +x{200}\\n +last line`));
+  assert.match(plain, new RegExp(`#${human.seq} .*Project Owner: first line\\n +x{200}\\n +last line\\n +h{8000}\\n +human ending`));
+  assert.match(plain, new RegExp(`\\[${task.id} · task for A\\] Read the instructions\\n +first line\\n +x{200}\\n +last line`));
+  assert.equal((await room.call('read_message', a, { seq: long.seq })).message.text, text);
 });
 
 test('file claims protect files; paths stay inside the project', async () => {
@@ -148,6 +344,9 @@ test('commands need the human: ask -> approve runs it; deny; off', async () => {
   await new Promise((r) => setTimeout(r, 50));
   const c = room.s.commands.at(-1);
   assert.equal(c.status, 'pending');
+  const notice = room.dashboardMessages().find((message) => message.commandId === c.id);
+  assert.equal(notice?.toId, HUMAN.id);
+  assert.equal(notice?.meta?.kind, 'command_request');
   await room.call('approve_command', HUMAN, { command_id: c.id, approve: true });
   const result = await pending;
   assert.equal(result.status, 'finished');
@@ -470,6 +669,7 @@ test('new chapter: archives the chat, keeps what is still unread for someone, an
   const { room, members: [claude, gpt, gemini] } = await setup('Claude', 'ChatGPT', 'Gemini');
   for (let i = 0; i < 5; i++) await room.call('send', claude, { text: `progress note ${i}` });
   await room.call('send', claude, { text: '@Gemini make the icon' });
+  await room.call('send', claude, { team: true, text: 'coordinate the icon and review' });
   for (const m of [claude, gpt]) await room.call('wait', m, { timeout_seconds: 0 });
   await assert.rejects(room.call('new_chapter', gpt, { summary: 'x' }), /Only the lead/);
   await assert.rejects(room.call('new_chapter', claude, {}), /summary/);
@@ -490,6 +690,7 @@ test('new chapter: archives the chat, keeps what is still unread for someone, an
   assert.deepEqual((await room.call('chapters', claude)).archived, [1]);
   const forGemini = await room.call('wait', gemini, { timeout_seconds: 0 });
   assert.ok(forGemini.new_messages.some((m) => m.text === '@Gemini make the icon'));
+  assert.ok(forGemini.new_messages.some((m) => m.text === 'coordinate the icon and review'));
   assert.ok(forGemini.new_messages.some((m) => /Chapter 2 started/.test(m.text)));
 
   // ChatGPT continues in a fresh conversation: its token brings back what it needs.
@@ -651,6 +852,12 @@ test('a check needs the human unless its command is an approved toolbox tool', a
   await room.call('take_task', gpt, { task_id: task.id });
   await room.call('finish_task', gpt, { task_id: task.id, result: 'x' });
   await until(() => room.s.tasks[task.id].checkResult?.status === 'waiting for approval');
+  // Its own task moving to "checking" is one line, and not work to redo.
+  const pending = await room.call('wait', gpt, { timeout_seconds: 0 });
+  const line = pending.your_tasks.find((t) => t.id === task.id);
+  assert.equal(line.brief, true);
+  assert.equal(line.result, undefined);
+  assert.doesNotMatch(pending.guidance, /active task/);
   await room.call('approve_command', HUMAN, { command_id: room.s.tasks[task.id].checkResult.commandId, approve: true });
   await until(() => room.s.tasks[task.id].status === 'done');
   // Approved once in the toolbox: runs without asking from then on.
@@ -661,6 +868,68 @@ test('a check needs the human unless its command is an approved toolbox tool', a
   await until(() => room.s.tasks[t2.id].status === 'done');
   assert.equal(room.s.tasks[t2.id].checkResult.status, 'passed');
   assert.match((await room.call('toolbox', claude, { action: 'list' })).tools[0].command, /process\.exit\(0\)/);
+});
+
+test('toolbox auto-approval requires an approved exact command and respects the room setting', async (t) => {
+  const { room, members: [member] } = await setup('Claude');
+  t.after(() => room.close());
+  assert.equal(room.snapshot().settings.autoApproveToolbox, true);
+  await room.call('toolbox', member, { action: 'add', name: 'proposed', command: 'echo proposed' });
+  const unapproved = await room.call('run_command', member, { command: 'echo proposed', wait_seconds: 0 });
+  assert.equal(unapproved.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: unapproved.id, approve: false });
+
+  await room.call('toolbox', HUMAN, { action: 'add', name: 'approved', command: 'echo approved' });
+  const exact = await room.call('run_command', member, { command: 'echo approved', wait_seconds: 3 });
+  assert.equal(exact.exit_code, 0);
+  const changed = await room.call('run_command', member, { command: 'echo approved extra', wait_seconds: 0 });
+  assert.equal(changed.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: changed.id, approve: false });
+
+  assert.equal((await room.call('update_settings', HUMAN, { autoApproveToolbox: false })).settings.autoApproveToolbox, false);
+  const manual = await room.call('toolbox', member, { action: 'run', name: 'approved', wait_seconds: 0 });
+  assert.equal(manual.status, 'pending');
+  await room.call('approve_command', HUMAN, { command_id: manual.id, approve: false });
+});
+
+test('task checks record HEAD, file contents at approval, and concurrent src/test claims', async (t) => {
+  const { room, members: [lead, worker, peer] } = await setup('Claude', 'Worker', 'Peer');
+  t.after(() => room.close());
+  const repo = room.projectRoot;
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '--quiet', '--template=');
+  git('config', 'core.autocrlf', 'false');
+  git('add', '--', 'index.js');
+  git('-c', 'user.name=Crewroom Tests', '-c', 'user.email=crewroom@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Base');
+  const head = git('rev-parse', 'HEAD');
+
+  const first = (await room.call('ask', lead, { to: worker.name, title: 'Check the change', files: ['index.js'], check: 'echo check' })).task;
+  await room.call('take_task', worker, { task_id: first.id });
+  const file = path.join(repo, 'index.js');
+  fs.writeFileSync(file, 'submitted content\n');
+  await room.call('finish_task', worker, { task_id: first.id });
+  const pending = room.s.tasks[first.id].checkResult;
+  assert.equal(pending.status, 'waiting for approval');
+  await room.call('claim_file', peer, { paths: ['src/other.js', 'test/peer.test.js', 'README.md'] });
+  fs.writeFileSync(file, 'content at approval\n');
+  await room.call('approve_command', HUMAN, { command_id: pending.commandId });
+  await until(() => room.s.tasks[first.id].status === 'done');
+  const checked = room.s.tasks[first.id].checkResult;
+  assert.equal(checked.head, head);
+  assert.equal(checked.fileCount, 1);
+  assert.match(checked.fileHash, /^[a-f0-9]{12}$/);
+  assert.deepEqual(checked.concurrentClaims, [{ by: 'Peer', file: 'src/other.js' }, { by: 'Peer', file: 'test/peer.test.js' }]);
+  const result = (await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.find((m) => m.task_id === first.id && m.kind === 'result');
+  assert.ok(result.text.includes(`on ${head.slice(0, 7)} + 1 task file (${checked.fileHash})`));
+  assert.match(result.text, /Concurrent claims at check start: Peer \(src\/other\.js\), Peer \(test\/peer\.test\.js\)/);
+
+  const second = (await room.call('ask', lead, { to: worker.name, title: 'Repeat with different contents', files: ['index.js'], check: 'echo check' })).task;
+  await room.call('take_task', worker, { task_id: second.id });
+  fs.writeFileSync(file, 'submitted content\n');
+  await room.call('finish_task', worker, { task_id: second.id });
+  await room.call('approve_command', HUMAN, { command_id: room.s.tasks[second.id].checkResult.commandId });
+  await until(() => room.s.tasks[second.id].status === 'done');
+  assert.notEqual(room.s.tasks[second.id].checkResult.fileHash, checked.fileHash);
 });
 
 test('reviews: approve with stars or send back; ranks follow the track record and can be set by the lead', async () => {
@@ -783,6 +1052,21 @@ test('share_file reads outside the project only for local apps', async () => {
   assert.equal(r.asset.name, 'syserr.txt');
 });
 
+test('share_file refuses outside-project files while the room is public', async () => {
+  let pub = true;
+  const room = new Room({ projectRoot: tmpProject(), isPublic: () => pub });
+  const claude = room.memberByToken((await room.call('join', null, { name: 'Claude', lead: true })).your_token);
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-o-')), 'secret.txt');
+  fs.writeFileSync(outside, 'secret');
+  await assert.rejects(room.call('share_file', claude, { path: outside, allowOutside: true, message: false }), /public link/i);
+  fs.writeFileSync(path.join(room.projectRoot, 'inside.txt'), 'ok');
+  const inside = await room.call('share_file', claude, { path: 'inside.txt', allowOutside: true, message: false });
+  assert.equal(inside.asset.name, 'inside.txt');
+  pub = false;
+  const r = await room.call('share_file', claude, { path: outside, allowOutside: true, message: false });
+  assert.equal(r.asset.name, 'secret.txt');
+});
+
 test('apps that can wait in the background are told to, right away and after finishing a task', async () => {
   const room = new Room({ projectRoot: tmpProject() });
   const lead = room.memberByToken((await room.call('join', null, { name: 'Claude', via: 'mcp (local)', lead: true })).your_token);
@@ -809,5 +1093,31 @@ test('apps that can wait in the background are told to, right away and after fin
   const web = room.memberByToken((await room.call('join', null, { name: 'Web', via: 'mcp (public link)', client: { name: 'perplexity' } })).your_token);
   await room.call('wait', web, { timeout_seconds: 0 });
   assert.doesNotMatch((await room.call('wait', web, { timeout_seconds: 0 })).guidance, /background/);
+  room.close();
+});
+
+test('send supports reply_to + activity, and task actions update activity without update_me', async () => {
+  const { room, members: [claude, gem] } = await setup('Claude', 'Gemini');
+  const first = await room.call('send', claude, { text: 'Initial question', activity: 'triaging' });
+  assert.equal(claude.activity, 'triaging');
+
+  const reply = await room.call('send', gem, { text: 'Answered!', to: 'Claude', reply_to: first.seq, activity: 'answering Claude' });
+  assert.equal(reply.reply_to, first.seq);
+  assert.equal(gem.activity, 'answering Claude');
+
+  const w = await room.call('wait', claude, { timeout_seconds: 0 });
+  const got = w.new_messages.find((m) => m.seq === reply.seq);
+  assert.equal(got.reply_to, first.seq);
+  assert.match(formatMessage(got), new RegExp(`↩ #${first.seq}: Answered!`));
+  assert.equal(room.dashboardMessages().find((m) => m.seq === reply.seq).reply_to, first.seq);
+  await assert.rejects(room.call('send', gem, { text: 'bad ref', reply_to: 99999 }), /No message #99999/);
+
+  const { task } = await room.call('ask', claude, { to: 'Gemini', title: 'Quick fix' });
+  await room.call('take_task', gem, { task_id: task.id, activity: 'implementing fix' });
+  assert.equal(gem.activity, 'implementing fix');
+  await room.call('finish_task', gem, { task_id: task.id, result: 'fixed', activity: 'idle after fix' });
+  assert.equal(gem.activity, 'idle after fix');
+  await room.call('review_task', claude, { task_id: task.id, verdict: 'approve', rating: 5, activity: 'planning next step' });
+  assert.equal(claude.activity, 'planning next step');
   room.close();
 });

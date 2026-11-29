@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { Room, RoomError, HUMAN } from './room.js';
+import { Room, RoomError, HUMAN, HUB_STOPPING_MESSAGE } from './room.js';
 import { createMcpServer } from './mcp.js';
 import { inviteText, invitePrompt } from './invite.js';
 import { savedDiff } from './taskdiff.js';
@@ -19,11 +19,12 @@ import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
 import { avatarSvg } from './avatars.js';
-import { homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, VERSION } from './util.js';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, VERSION } from './util.js';
+import { pauseHub } from './client.js';
 
 const DASHBOARD = new URL('../public/dashboard.html', import.meta.url);
 const MAX_BODY = 40 * 1024 * 1024;
-const mcpWaitDelivery = new AsyncLocalStorage();
+const mcpMessageDelivery = new AsyncLocalStorage();
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 export class Hub {
@@ -53,7 +54,10 @@ export class Hub {
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new RoomError(`Folder not found: ${root}`, 404);
     let room = [...this.rooms.values()].find((r) => r.projectRoot === root);
     if (!room) {
-      room = new Room({ projectRoot: root, name });
+      room = new Room({
+        projectRoot: root, name,
+        isPublic: () => !!this.tunnel.url || this.tunnel.state === 'starting' || !LOCAL_HOSTS.has(this.host.toLowerCase()),
+      });
       room.agents = new AgentRunner(room, { log: (m) => this.log(m) });
       room.agents.startAll();
       this.rooms.set(room.code, room);
@@ -182,12 +186,13 @@ export class Hub {
   // ---------------- lifecycle ----------------
 
   async start() {
+    this.build = buildStamp();
     this._loadRegistry();
     this.server = http.createServer((req, res) => this._handle(req, res));
     this.server.requestTimeout = 0; // long-polling waits
     this.server.headersTimeout = 60_000;
     this.port = await this._listen(this.requestedPort);
-    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
+    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
     this._gc = setInterval(() => this._cleanup(), 10 * 60_000);
     this._usageTimer = setInterval(() => this.refreshUsage(), 20_000);
     // A new version on GitHub shows on the dashboard (checked every 6 hours; never blocks anything).
@@ -262,12 +267,13 @@ export class Hub {
   }
 
   async stop() {
+    this.stopping = true;
     clearInterval(this._gc);
     clearInterval(this._usageTimer);
     clearInterval(this._updateTimer);
     this.tunnel.handle?.stop();
     for (const s of this.sessions.values()) await s.transport.close().catch(() => {});
-    for (const room of this.rooms.values()) room.close();
+    for (const room of this.rooms.values()) room.close({ hubStopping: true });
     const info = readJson(hubFile(this.home));
     if (info?.hubId === this.id) fs.rmSync(hubFile(this.home), { force: true });
     await new Promise((resolve) => {
@@ -309,8 +315,11 @@ export class Hub {
     const url = new URL(req.url, 'http://x');
     const parts = url.pathname.split('/').filter(Boolean);
     const local = this._isLocal(req);
+    if (this.stopping && (url.pathname === '/health' || ['r', 'mcp'].includes(parts[0]))) {
+      throw new RoomError(HUB_STOPPING_MESSAGE, 503);
+    }
 
-    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, hubId: this.id, rooms: this.rooms.size } : { ok: true, app: 'crewroom' });
+    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, rooms: this.rooms.size } : { ok: true, app: 'crewroom' });
 
     if (url.pathname === '/') {
       if (!local) return sendText(res, 200, 'Crewroom. Ask your human for an invite link.\n');
@@ -371,8 +380,10 @@ export class Hub {
     }
     if (what === 'shutdown') {
       // Save and close every room before answering, so "crewroom stop" returns only when all data is on disk.
+      if (body.pause !== false) pauseHub(this.home);
+      this.stopping = true;
       this.tunnel.handle?.stop();
-      for (const room of this.rooms.values()) room.close();
+      for (const room of this.rooms.values()) room.close({ hubStopping: true });
       this.rooms.clear();
       sendJson(res, 200, { ok: true });
       setTimeout(() => this.stop().then(() => process.exit(0)), 50);
@@ -383,6 +394,16 @@ export class Hub {
 
   async _roomRoute(req, res, room, sub, url, local) {
     const isAdmin = (k) => k && k === room.adminKey;
+
+    if (sub[0] === 'stop' && sub.length === 1) {
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'POST');
+        throw new RoomError('Use POST to stop the room.', 405);
+      }
+      if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong or missing dashboard key.', 403);
+      this.closeRoom(room.code);
+      return sendJson(res, 200, { closed: room.code });
+    }
 
     if (sub.length === 0 || sub[0] === 'join') {
       return sendText(res, 200, inviteText(room, { links: this.links(room), viaPublic: !local }));
@@ -526,6 +547,7 @@ export class Hub {
       const tok = auth.startsWith('Bearer ') ? auth.slice(7).trim() : args.token;
       delete args.token;
       delete args.allowOutside;
+      delete args.delivery;
       if (action === 'share_file' && local) args.allowOutside = true; // only for apps on this computer
       if (req.headers['x-admin-key']) {
         if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong dashboard key.', 403);
@@ -534,7 +556,8 @@ export class Hub {
       if (action === 'join') return sendJson(res, 200, await room.call('join', null, { via: local ? 'cli' : 'http (public link)', ...args, token: tok }));
       const member = room.memberByToken(tok);
       if (!member) throw new RoomError('Missing or unknown token. Join first.', 401);
-      if (action === 'wait') args.delivery = waitDelivery(res);
+      if (['wait', 'read_message', 'read_messages'].includes(action)) args.delivery = messageDelivery(res);
+      if (action === 'wait') args.background = local && Number(args.timeout_seconds) >= 120;
       const result = JSON.stringify(await room.call(action, member, args));
       room.account(member, JSON.stringify(args).length, result.length);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -559,26 +582,27 @@ export class Hub {
     }
 
     const requests = Array.isArray(body) ? body : [body];
-    const isWait = requests.some((message) => message?.method === 'tools/call' && message.params?.name === 'wait_for_updates');
+    const deliversMessages = requests.some((message) => message?.method === 'tools/call' && ['wait_for_updates', 'read_messages'].includes(message.params?.name));
     const handle = (transport) => {
       const run = () => transport.handleRequest(req, res, body);
-      return isWait ? mcpWaitDelivery.run(waitDelivery(res), run) : run();
+      return deliversMessages ? mcpMessageDelivery.run(messageDelivery(res), run) : run();
     };
     if (sid) {
       const s = this.sessions.get(sid);
       if (!s) return sendJson(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
+      if (s.local !== local) return sendJson(res, 403, { jsonrpc: '2.0', error: { code: -32001, message: 'Session belongs to a different connection type' }, id: null });
       s.lastUsed = Date.now();
       return handle(s.transport);
     }
 
     const initializing = req.method === 'POST' && (Array.isArray(body) ? body.some((m) => isInitializeRequest(m)) : isInitializeRequest(body));
-    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait, waitDelivery: () => mcpWaitDelivery.getStore() });
+    const server = createMcpServer({ hub: this, roomCode, local, profile, defaultWait, messageDelivery: () => mcpMessageDelivery.getStore() });
     let transport;
     if (initializing) {
       transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableJsonResponse: true,
-        onsessioninitialized: (id) => this.sessions.set(id, { transport, server, lastUsed: Date.now() }),
+        onsessioninitialized: (id) => this.sessions.set(id, { transport, server, local, lastUsed: Date.now() }),
       });
       transport.onclose = () => { if (transport.sessionId) this.sessions.delete(transport.sessionId); };
     } else {
@@ -593,15 +617,19 @@ export class Hub {
 
 // ---------------- helpers ----------------
 
-// A wait can update the room's delivery state only after its response was written.
-function waitDelivery(res) {
+// Waits and reads update delivery state only after the response was written.
+function messageDelivery(res) {
   const controller = new AbortController();
+  const commits = [];
   res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  res.once('finish', () => {
+    if (!controller.signal.aborted && res.statusCode < 400) {
+      for (const commit of commits) commit();
+    }
+  });
   return {
     signal: controller.signal,
-    onWritten(commit) {
-      res.once('finish', () => { if (!controller.signal.aborted && res.statusCode < 400) commit(); });
-    },
+    onWritten: (commit) => commits.push(commit),
   };
 }
 
