@@ -14,7 +14,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { APPS } from './connect.js';
-import { readJson, writeJson, VERSION } from './util.js';
+import { readJson, writeJson, sameFolder, VERSION } from './util.js';
 
 const START_MS = 90_000; // the first npx run downloads the package
 const CALL_MS = 30 * 60_000;
@@ -92,7 +92,7 @@ export function findServers(projectRoot, { home = process.env.CREWROOM_CLAUDE_HO
   };
   const claude = readJson(path.join(home, '.claude.json')) || {};
   add('Claude Code', claude.mcpServers);
-  for (const [dir, p] of Object.entries(claude.projects || {})) if (path.relative(dir, projectRoot) === '') add('Claude Code', p?.mcpServers);
+  for (const [dir, p] of Object.entries(claude.projects || {})) if (sameFolder(dir, projectRoot)) add('Claude Code', p?.mcpServers);
   add('this project', readJson(path.join(projectRoot, '.mcp.json'))?.mcpServers);
   for (const app of APPS) {
     if (!app.files) continue;

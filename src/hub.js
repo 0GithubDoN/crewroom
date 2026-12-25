@@ -22,7 +22,7 @@ import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
 import { avatarSvg } from './avatars.js';
-import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, PROJECT_DIR, VERSION } from './util.js';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, sameFolder, DEFAULT_PORT, PROJECT_DIR, VERSION } from './util.js';
 import { pauseHub } from './client.js';
 import { homeId, takeLock } from './lock.js';
 import { ProjectPorts } from './ports.js';
@@ -103,7 +103,8 @@ export class Hub {
   }
 
   roomForFolder(projectRoot) {
-    return [...this.rooms.values()].find((r) => path.relative(r.projectRoot, projectRoot) === '') || null;
+    const rooms = [...this.rooms.values()];
+    return rooms.find((r) => path.relative(r.projectRoot, projectRoot) === '') || rooms.find((r) => sameFolder(r.projectRoot, projectRoot)) || null;
   }
 
   listRooms() {

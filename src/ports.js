@@ -5,14 +5,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROJECT_DIR, readJson, writeJson } from './util.js';
+import { PROJECT_DIR, readJson, writeJson, sameFolder as same } from './util.js';
 
 export const FIRST_PROJECT_PORT = 7801;
 const RETRY_MS = 2000;
 // For tests: outside the ranges from which systems hand out ports to any program that asks.
 const anyPort = () => 20_000 + Math.floor(Math.random() * 10_000);
 
-const same = (a, b) => path.relative(a, b) === '';
 const hasRoom = (project) => fs.existsSync(path.join(project, PROJECT_DIR, 'room.json'));
 
 export class ProjectPorts {

@@ -14,6 +14,21 @@ export const CLI_PATH = fileURLToPath(new URL('../bin/crewroom.js', import.meta.
 export const DEFAULT_PORT = 7777;
 export const PROJECT_DIR = '.crewroom';
 
+/** Where a path really is: links and other spellings resolved in the part of it that exists. */
+export function realPath(p) {
+  const abs = path.resolve(p);
+  for (let at = abs; ; at = path.dirname(at)) {
+    try {
+      return path.join(fs.realpathSync.native(at), path.relative(at, abs));
+    } catch {
+      if (path.dirname(at) === at) return abs;
+    }
+  }
+}
+
+/** One folder can have several names (a link to it; /var and /private/var on macOS), but it is one project. */
+export const sameFolder = (a, b) => path.relative(a, b) === '' || path.relative(realPath(a), realPath(b)) === '';
+
 /** Fingerprint the installed runtime, including dashboard changes at the same version. */
 export function buildStamp() {
   const base = new URL('../', import.meta.url);

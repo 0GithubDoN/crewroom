@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { askHub } from './lock.js';
-import { buildStamp, homeDir, hubFile, readJson, writeJson, CLI_PATH, DEFAULT_PORT, PROJECT_DIR } from './util.js';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, CLI_PATH, DEFAULT_PORT, PROJECT_DIR, sameFolder } from './util.js';
 
 const pauseFile = (home) => path.join(home, 'hub.pause.json');
 
@@ -134,7 +134,7 @@ export async function hubApi(info, pathname, body, method = 'POST') {
 /** Get the links for an already running room without reopening a stopped project. */
 export async function runningRoomLinks(info, projectRoot) {
   const { rooms } = await hubApi(info, 'rooms', undefined, 'GET');
-  const links = rooms.find(({ project }) => path.relative(projectRoot, project) === '');
+  const links = rooms.find(({ project }) => sameFolder(projectRoot, project));
   if (!links) throw new Error('The room is stopped. Ask the human to run "crewroom start" in the project folder.');
   return links;
 }

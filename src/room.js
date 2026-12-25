@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, readJson, writeJson } from './util.js';
+import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, realPath, readJson, writeJson } from './util.js';
 import { runShell, gitChanges, checkCoverage } from './exec.js';
 import { parseAvatar } from './avatars.js';
 import { Ledger } from './ledger.js';
@@ -1473,6 +1473,8 @@ export class Room extends EventEmitter {
       const absGuess = path.resolve(rel);
       if (absGuess === this.projectRoot || absGuess.startsWith(this.projectRoot + path.sep)) {
         rel = path.relative(this.projectRoot, absGuess);
+      } else if (isPathWithin(realPath(this.projectRoot), realPath(absGuess))) {
+        rel = path.relative(realPath(this.projectRoot), realPath(absGuess)) || '.'; // the project under another name
       } else {
         // "/src/app.js" often means "src/app.js in the project". Allow it only if that exists.
         const asRelative = rel.replace(/^[\\/]+/, '');

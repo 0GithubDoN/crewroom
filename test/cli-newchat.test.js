@@ -67,6 +67,21 @@ test('a new chat lands in its own project\'s room without a code, on the same ad
   await cursor.close();
 });
 
+test('a project reached through a link is the same project: same room, same address', async () => {
+  // As on macOS, where /var is a link to /private/var: apps and terminals name one folder differently.
+  const link = path.join(tmp('crewroom-link-'), 'project');
+  fs.symlinkSync(project, link, 'junction');
+  const linked = await chat({ app: 'cursor', cwd: elsewhere, roots: [link] });
+  assert.match((await linked.join({ name: 'Linked' })).welcome, /in room "First"/);
+  // Files named through the link are the project's files; its managed folders and everything outside stay closed.
+  const claim = async (p) => (await linked.raw('claim_file', { path: p })).text;
+  assert.match(await claim(path.join(link, 'src', 'new.js')), /src\/new\.js/);
+  assert.match(await claim(path.join(link, '.crewroom', 'room.json')), /managed automatically/);
+  assert.match(await claim(path.join(elsewhere, 'x.js')), /outside the project/);
+  await linked.close();
+  assert.equal(JSON.parse((await cli(['start', '--json'], { cwd: link })).stdout).invite, links.invite);
+});
+
 test('a chat outside any project asks for the code instead of guessing, and says when the room is stopped', async () => {
   const lost = await chat({ cwd: elsewhere });
   assert.match((await lost.raw('join_room', { name: 'Claude' })).text, /Which room\?/);
