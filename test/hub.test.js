@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Hub } from '../src/hub.js';
 import { HUMAN } from '../src/room.js';
-import { newer, installKind } from '../src/update.js';
+import { newer, installKind, downloadTarball } from '../src/update.js';
 
 process.env.CREWROOM_NO_UPDATE_CHECK = '1'; // no network in tests
 
@@ -287,7 +287,7 @@ test('global MCP: join with an invite code, chat, edit files, view images', asyn
   const { client, call, json } = await mcpClient(`${hub.localBase}/mcp`);
   const { tools } = await client.listTools();
   assert.ok(tools.length <= 25, `tool list stays small (${tools.length})`);
-  assert.ok(JSON.stringify(tools).length < 14_000, 'tool definitions stay cheap in tokens');
+  assert.ok(JSON.stringify(tools).length < 13_500, 'tool definitions stay cheap in tokens');
   for (const name of ['join_room', 'wait_for_updates', 'ask_member', 'update_task', 'update_me', 'read_file', 'edit_file', 'share_file', 'get_asset', 'run_command', 'project_changes', 'lead_action']) {
     assert.ok(tools.some((t) => t.name === name), `missing tool ${name}`);
   }
@@ -494,15 +494,16 @@ test('the dashboard can explicitly stop its room and release active waits', { ti
   assert.match(interrupted.content[0].text, /room is stopped.*crewroom start/i);
 });
 
-test('avatars are drawn locally as SVG', async () => {
+test('avatars are our own pictures, served by the hub', async () => {
   const api = (action, body) => fetch(`${hub.localBase}/r/${room.code}/api/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  await (await api('join', { name: 'Pic', avatar: 'pixel-art:hello' })).json();
+  await (await api('join', { name: 'Pic', avatar: 'frog' })).json();
   const snap = room.snapshot().members.find((m) => m.name === 'Pic');
-  const res = await fetch(`${hub.localBase}${snap.avatar}`);
+  assert.equal(snap.avatar, 'frog');
+  const res = await fetch(`${hub.localBase}/r/${room.code}/avatar/frog`);
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('content-type'), 'image/svg+xml');
-  assert.match(await res.text(), /^<svg/);
-  assert.equal((await fetch(`${hub.localBase}/r/${room.code}/avatar/nobody.svg`)).status, 404);
+  assert.match(res.headers.get('content-type'), /^image\//);
+  assert.ok((await res.arrayBuffer()).byteLength > 100);
+  for (const bad of ['nobody', '..%2Fdashboard.html', '__proto__']) assert.equal((await fetch(`${hub.localBase}/r/${room.code}/avatar/${bad}`)).status, 404);
 });
 
 test('invite prompt: ready to paste, with code, role and how to join', async () => {
@@ -524,10 +525,10 @@ test('lite profile drops the file tools; ?wait sets the default wait; public wai
   assert.equal(fullTools.length - liteTools.length, 8);
   assert.ok(!liteTools.some((t) => ['read_file', 'write_file', 'edit_file', 'run_command'].includes(t.name)));
   assert.ok(liteTools.some((t) => t.name === 'share_file'));
-  assert.ok(JSON.stringify(liteTools).length < JSON.stringify(fullTools).length * 0.8, 'lite list is smaller');
+  assert.ok(JSON.stringify(liteTools).length < 11_000, 'lite list is smaller');
   assert.match(liteTools.find((t) => t.name === 'wait_for_updates').inputSchema.properties.timeout_seconds.description, /Default 600/);
   const minimal = await mcpClient(`${hub.localBase}/r/${room.code}/mcp?profile=minimal`);
-  assert.deepEqual((await minimal.client.listTools()).tools.map((t) => t.name).sort(), ['join_room', 'memory', 'read_messages', 'send_message', 'update_task', 'wait_for_updates']);
+  assert.deepEqual((await minimal.client.listTools()).tools.map((t) => t.name).sort(), ['join_room', 'memory', 'read_messages', 'send_message', 'toolbox', 'update_task', 'wait_for_updates']);
   await minimal.client.close();
   await full.client.close();
   await lite.client.close();
@@ -663,7 +664,8 @@ test('always-on API member: waits for free, answers when mentioned, key never le
   assert.ok(!fs.readFileSync(room.stateFile, 'utf8').includes('sk-secret-123'));
   // Removing the member stops it and deletes its key.
   await room.call('kick', HUMAN, { name: 'Sonar' });
-  assert.ok(!fs.readFileSync(path.join(room.dataDir, 'agents.json'), 'utf8').includes('sk-secret-123'));
+  assert.ok(!fs.readFileSync(room.agents.keysFile, 'utf8').includes('sk-secret-123'));
+  assert.equal(fs.existsSync(path.join(room.dataDir, 'agents.json')), false, 'keys are not kept in the project');
 });
 
 test('update: version comparison and how this copy was installed', () => {
@@ -672,4 +674,48 @@ test('update: version comparison and how this copy was installed', () => {
   assert.equal(newer('0.9.1', '1.0.0'), false);
   assert.equal(installKind(path.join(process.cwd(), 'bin', 'crewroom.js')), 'git');
   assert.equal(installKind('/usr/lib/node_modules/crewroom/bin/crewroom.js'), 'npm');
+});
+
+test('update: the tarball is downloaded to a local file (npm 12 refuses URL installs)', async (t) => {
+  const payload = Buffer.from('fake-tarball-bytes');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/ok.tgz') { res.writeHead(200); return res.end(payload); }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const file = await downloadTarball(`${base}/ok.tgz`);
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  assert.ok(path.isAbsolute(file) && file.endsWith('.tgz'));
+  assert.deepEqual(fs.readFileSync(file), payload);
+  await assert.rejects(downloadTarball(`${base}/missing.tgz`), /answered 404/);
+});
+
+test('the dashboard key and member tokens are kept outside the project, and rooms from older versions are moved over', async () => {
+  const dir = tmp('crewroom-keys-');
+  const first = hub.openRoom(dir);
+  const { your_token } = await first.call('join', null, { name: 'Ada', app: 'test' });
+  const { adminKey, code } = first;
+  hub.closeRoom(code);
+  const file = path.join(dir, '.crewroom', 'room.json');
+  const clean = () => { for (const f of [file, `${file}.bak`]) { const text = fs.readFileSync(f, 'utf8'); assert.ok(!text.includes(adminKey) && !text.includes(your_token), f); } };
+  clean();
+  const again = hub.openRoom(dir);
+  assert.equal(again.adminKey, adminKey);
+  assert.equal(again.memberByToken(your_token).name, 'Ada');
+  hub.closeRoom(code);
+  // As version 1 left it: everything in the project.
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.adminKey = adminKey;
+  Object.values(old.members)[0].token = your_token;
+  fs.writeFileSync(file, JSON.stringify(old));
+  fs.writeFileSync(path.join(dir, '.crewroom', 'agents.json'), '{"x":"sk-old"}');
+  fs.rmSync(again.keysFile());
+  const moved = hub.openRoom(dir);
+  assert.equal(moved.adminKey, adminKey);
+  assert.equal(moved.memberByToken(your_token).name, 'Ada');
+  clean();
+  assert.equal(fs.existsSync(path.join(dir, '.crewroom', 'agents.json')), false);
+  assert.equal(JSON.parse(fs.readFileSync(moved.agents.keysFile, 'utf8')).x, 'sk-old');
 });

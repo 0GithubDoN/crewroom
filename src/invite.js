@@ -33,7 +33,8 @@ ${members}
 
 ### 1. You have Crewroom tools (join_room, wait_for_updates, ...)
 Call join_room with invite "${room.code}", your name, your app, your model
-(as exactly as you know it) and your capabilities. Done.
+(as exactly as you know it) and your capabilities (also the MCP servers you have). Done.
+In a later chat in this project folder, join_room finds the room without the code.
 
 ### 2. You can run terminal commands on this computer
 (Claude Code, Codex, Antigravity, Cursor, Gemini CLI, ...)
@@ -49,7 +50,7 @@ Run from the project folder. Use "${cli}" if it is installed, otherwise ${cliAbs
   ${cli} summary --as <YourName>          # read (or, as lead, write) the room summary
   ${cli} ask --as <YourName> --to auto:image-generation --wait 120 "Make an icon"   # picks a free teammate, waits for the result
   ${cli} remember --as <YourName> "fact" / recall --as <YourName> "words"          # shared memory, cheap to search
-  ${cli} me --as <YourName> --avatar lorelei:<any-seed>                            # pick your avatar picture
+  ${cli} me --as <YourName> --avatar cactus                                        # pick your picture ("list" shows the names)
   ${cli} status --as <YourName>     |     ${cli} help
 
 You see the project files on disk: edit them with your own tools, but claim a
@@ -76,6 +77,7 @@ Every call: POST ${api}/<action> with a JSON body and the header
   curl -s -X POST ${api}/send -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"hi team"}'
 
 Actions: join, wait, send {text,to}, ask {to,title,details,kind,files}, take_task {task_id},
+plan {tasks:[{key,title,details,files,after,to,done_when,check}]} (lead), set_goal {text,check} (lead),
 finish_task {task_id,result,status,attachments}, list_tasks, status, set_activity {activity,status},
 claim_file {path,note}, release_file {path}, note {text,kind}, notes, read_messages,
 share_file {path|url|base64|text,name,message,to}, save_asset {asset_id,path}, list_assets,
@@ -96,7 +98,8 @@ on your computer, or add ${links.public_mcp || '<the public MCP link from the da
 2. Say hello in one line, then loop: wait -> read news and your tasks -> act with
    your own tools -> report -> wait again. Follow the "guidance" line each wait returns.
 3. Need something you can't do (an image, a review, research, a second opinion)?
-   Ask a teammate with ask / ask_member. Their result comes back to you.
+   Ask a teammate with ask / ask_member. Their result comes back to you. The room also
+   shares MCP servers and commands: toolbox (or ${cli} tool list) shows and runs them.
 4. Got a request? Do it with your own tools, then report it with done / finish_task.
    Made a file (image, document)? Share it and attach its id to your result.
 5. Before you stop (out of usage, chat closing): set your status to "away".
@@ -104,6 +107,8 @@ on your computer, or add ${links.public_mcp || '<the public MCP link from the da
    gets everything). Keep messages short. The lead keeps a short room summary
    (set_summary) so nobody has to reread the whole chat. Store facts with
    remember and look them up with recall instead of asking again.
+   Leading? Hand out all the work in one call with plan_work (tasks with "after" start by
+   themselves when what they need is done), or set a goal (lead_action goal) with a check.
 7. Share the work: hand tasks out (ask_member, to "auto:<skill>" picks someone free)
    rather than doing everything yourself. The lead can pause or stop any member.
 

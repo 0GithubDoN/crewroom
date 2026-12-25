@@ -8,19 +8,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { Room, RoomError, HUMAN, HUB_STOPPING_MESSAGE } from './room.js';
 import { createMcpServer } from './mcp.js';
 import { inviteText, invitePrompt } from './invite.js';
 import { savedDiff } from './taskdiff.js';
+import { findServers, showServer } from './shared.js';
 import { AgentRunner, PROVIDERS } from './agents.js';
+import { detectClis } from './workers.js';
 import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
-import { avatarSvg } from './avatars.js';
-import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, DEFAULT_PORT, VERSION } from './util.js';
+import { avatarFile } from './avatars.js';
+import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, sameFolder, DEFAULT_PORT, PROJECT_DIR, VERSION } from './util.js';
 import { pauseHub } from './client.js';
+import { homeId, takeLock } from './lock.js';
+import { ProjectPorts } from './ports.js';
 
 const DASHBOARD = new URL('../public/dashboard.html', import.meta.url);
 const MAX_BODY = 40 * 1024 * 1024;
@@ -41,6 +46,10 @@ export class Hub {
     this.key = secret(24);
     this.registryFile = path.join(home, 'rooms.json');
     this.statusline = new Map(); // Claude Code status line reports by session id
+    this.ports = new ProjectPorts({
+      home, host, automatic: port === 0, log: (m) => this.log(m),
+      handle: (req, res, project) => this._handle(req, res, project), changed: (project) => this.roomForFolder(project)?.emit('change', 'links'),
+    });
   }
 
   log(...args) {
@@ -52,16 +61,20 @@ export class Hub {
   openRoom(projectRoot, { name, resetAccess = false } = {}) {
     const root = path.resolve(projectRoot);
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new RoomError(`Folder not found: ${root}`, 404);
-    let room = [...this.rooms.values()].find((r) => r.projectRoot === root);
+    let room = this.roomForFolder(root); // on Windows "e:\\app" and "E:\\App" are one folder, so one room
     if (!room) {
+      const fresh = !this._loading;
       room = new Room({
-        projectRoot: root, name,
+        projectRoot: root, name, keysDir: path.join(this.home, 'keys'),
         isPublic: () => !!this.tunnel.url || this.tunnel.state === 'starting' || !LOCAL_HOSTS.has(this.host.toLowerCase()),
       });
       room.agents = new AgentRunner(room, { log: (m) => this.log(m) });
+      // A project folder that was copied brings the original's room with it: give the copy its own code.
+      if (this.rooms.has(room.code)) room.resetAccess();
       room.agents.startAll();
       this.rooms.set(room.code, room);
       this.log(`opened room ${room.code} for ${root}`);
+      if (this.server && fresh) this._ownPort(room);
     } else if (name && name !== room.s.name) {
       room.s.name = name;
       room._changed('settings');
@@ -90,12 +103,29 @@ export class Hub {
   }
 
   roomForFolder(projectRoot) {
-    const root = path.resolve(projectRoot);
-    return [...this.rooms.values()].find((r) => r.projectRoot === root) || null;
+    const rooms = [...this.rooms.values()];
+    return rooms.find((r) => path.relative(r.projectRoot, projectRoot) === '') || rooms.find((r) => sameFolder(r.projectRoot, projectRoot)) || null;
   }
 
   listRooms() {
     return [...this.rooms.values()];
+  }
+
+  /**
+   * The room of the project a chat works in: the first of its folders that is in a project with a
+   * room. { room } when it is open, { stopped: folder } when it is not, {} when there is none.
+   */
+  roomForChat(folders) {
+    for (const folder of Array.isArray(folders) ? folders : []) {
+      if (typeof folder !== 'string' || !path.isAbsolute(folder)) continue;
+      for (let dir = path.resolve(folder); ; dir = path.dirname(dir)) {
+        const room = this.roomForFolder(dir);
+        if (room) return { room };
+        if (fs.existsSync(path.join(dir, PROJECT_DIR, 'room.json'))) return { stopped: dir };
+        if (path.dirname(dir) === dir) break;
+      }
+    }
+    return {};
   }
 
   findMember(token) {
@@ -108,30 +138,52 @@ export class Hub {
   }
 
   _saveRegistry() {
-    writeJson(this.registryFile, [...this.rooms.values()].map((r) => ({ projectRoot: r.projectRoot, name: r.s.name })));
+    if (this._loading) return;
+    const open = [...this.rooms.values()].map((r) => ({ projectRoot: r.projectRoot, name: r.s.name }));
+    // Rooms whose folder was not there at startup (a drive that is not plugged in) stay on the list.
+    const missing = (this.missingRooms || []).filter((m) => !open.some((r) => path.resolve(r.projectRoot) === path.resolve(m.projectRoot)));
+    writeJson(this.registryFile, [...open, ...missing]);
   }
 
   _loadRegistry() {
+    this.missingRooms = [];
+    this._loading = true;
     for (const entry of readJson(this.registryFile, [])) {
       try {
         if (fs.existsSync(entry.projectRoot)) this.openRoom(entry.projectRoot);
+        else this.missingRooms.push(entry);
       } catch (err) {
+        this.missingRooms.push(entry);
         this.log(`could not reopen ${entry.projectRoot}: ${err.message}`);
       }
     }
+    this._loading = false;
   }
 
   get localBase() {
     return `http://127.0.0.1:${this.port}`;
   }
 
+  _ownPort(room) {
+    return this.ports.add(room.projectRoot, room.code).catch((err) => this.log(`no own port for "${room.s.name}": ${err.message}`));
+  }
+
+  /** The project's own address. The main port reaches every room too, so it stands in while that port is blocked. */
+  baseFor(room) {
+    const own = this.ports.of(room.projectRoot);
+    return own?.listening ? `http://127.0.0.1:${own.port}` : this.localBase;
+  }
+
   links(room) {
-    const local = `${this.localBase}/r/${room.code}`;
+    const local = `${this.baseFor(room)}/r/${room.code}`;
+    const own = this.ports.of(room.projectRoot);
     const pub = this.tunnel.url ? `${this.tunnel.url}/r/${room.code}` : null;
     return {
       code: room.code,
       project: room.projectRoot,
       name: room.s.name,
+      port: own?.port || null,
+      port_blocked: own && !own.listening ? true : undefined,
       dashboard: `${local}/dashboard?key=${room.adminKey}`,
       invite: `${local}/join`,
       mcp: `${local}/mcp`,
@@ -185,14 +237,38 @@ export class Hub {
 
   // ---------------- lifecycle ----------------
 
+  /** Written at the start, and again whenever it got lost or overwritten. */
+  _writeInfo() {
+    if (!this.ready || this.stopping || readJson(hubFile(this.home))?.hubId === this.id) return;
+    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
+  }
+
   async start() {
     this.build = buildStamp();
-    this._loadRegistry();
+    this.lock = await takeLock(this.home, () => {
+      try { this._writeInfo(); } catch {}
+      return { port: this.ready ? this.port : undefined, hubId: this.id, pid: process.pid, stopping: this.stopping || undefined };
+    });
+    if (!this.lock) throw hubRunning('A Crewroom hub is already running on this computer.');
+    try {
+      return await this._start();
+    } catch (err) {
+      await this.lock.release();
+      throw err;
+    }
+  }
+
+  async _start() {
     this.server = http.createServer((req, res) => this._handle(req, res));
     this.server.requestTimeout = 0; // long-polling waits
     this.server.headersTimeout = 60_000;
     this.port = await this._listen(this.requestedPort);
-    writeJson(hubFile(this.home), { app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, key: this.key, port: this.port, pid: process.pid, startedAt: new Date().toISOString() }, { mode: 0o600 });
+    // The rooms are opened only now that no other hub can have them open.
+    this._loadRegistry();
+    for (const room of this.rooms.values()) await this._ownPort(room);
+    await this.ports.holdAll();
+    this.ready = true;
+    this._writeInfo();
     this._gc = setInterval(() => this._cleanup(), 10 * 60_000);
     this._usageTimer = setInterval(() => this.refreshUsage(), 20_000);
     // A new version on GitHub shows on the dashboard (checked every 6 hours; never blocks anything).
@@ -210,8 +286,18 @@ export class Hub {
     return this;
   }
 
+  /** Whether an older hub, from before the lock existed, has our rooms open. */
+  async _hasOurRooms(port) {
+    for (const { projectRoot } of readJson(this.registryFile, [])) {
+      const code = readJson(path.join(projectRoot, PROJECT_DIR, 'room.json'))?.code;
+      if (code && (await fetch(`http://127.0.0.1:${port}/r/${code}/join`, { signal: AbortSignal.timeout(3000) }).catch(() => null))?.ok) return true;
+    }
+    return false;
+  }
+
   async _listen(port) {
-    for (let attempt = 0; attempt < 15; attempt++) {
+    const patience = Date.now() + 3000; // the previous hub may need a moment to let go of the port
+    for (let attempt = 0; attempt < 15;) {
       const p = port === 0 ? 0 : port + attempt;
       try {
         await new Promise((resolve, reject) => {
@@ -225,12 +311,16 @@ export class Hub {
       } catch (err) {
         if (err.code !== 'EADDRINUSE' || port === 0) throw err;
         // Our own hub already running there (same home folder)? Then we are not needed.
-        const other = await fetch(`http://127.0.0.1:${p}/health`, { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).catch(() => null);
-        if (other?.app === 'crewroom' && other.hubId && other.hubId === readJson(hubFile(this.home))?.hubId) {
-          const e = new Error(`A Crewroom hub is already running on port ${p}.`);
-          e.code = 'HUB_RUNNING';
-          throw e;
+        const other = await fetch(`http://127.0.0.1:${p}/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch(() => null);
+        if (other?.app === 'crewroom' && other.home !== homeId(this.home)) {
+          if (other.hubId && other.hubId === readJson(hubFile(this.home))?.hubId) throw hubRunning(`A Crewroom hub is already running on port ${p}.`);
+          if (!other.home && await this._hasOurRooms(p)) throw new Error(`An older Crewroom (${other.version || 'unknown version'}) still runs on port ${p} and has your rooms open. End it first (restart the computer, or end its "node" process), then run "crewroom start" again.`);
+        } else if (attempt === 0 && Date.now() < patience) {
+          await delay(200);
+          continue;
         }
+        attempt++;
+        this.log(`port ${p} is used by another program`);
       }
     }
     throw new Error(`No free port found near ${port}.`);
@@ -276,10 +366,11 @@ export class Hub {
     for (const room of this.rooms.values()) room.close({ hubStopping: true });
     const info = readJson(hubFile(this.home));
     if (info?.hubId === this.id) fs.rmSync(hubFile(this.home), { force: true });
-    await new Promise((resolve) => {
+    await Promise.all([this.ports.stop(), new Promise((resolve) => {
       this.server.closeAllConnections?.();
       this.server.close(() => resolve());
-    });
+    })]);
+    await this.lock?.release();
   }
 
   // ---------------- HTTP ----------------
@@ -299,10 +390,11 @@ export class Hub {
     return LOCAL_HOSTS.has(bare) || (this.publicHost && host === this.publicHost.toLowerCase());
   }
 
-  async _handle(req, res) {
+  /** project: the folder whose own port this came in on. */
+  async _handle(req, res, project = null) {
     try {
       if (!this._hostAllowed(req)) return sendText(res, 403, 'Forbidden host.\n');
-      await this._route(req, res);
+      await this._route(req, res, project);
     } catch (err) {
       const status = err instanceof RoomError ? err.status : err.status || 500;
       if (status >= 500) this.log(err.stack || err);
@@ -311,7 +403,8 @@ export class Hub {
     }
   }
 
-  async _route(req, res) {
+  async _route(req, res, project) {
+    const own = project && this.roomForFolder(project);
     const url = new URL(req.url, 'http://x');
     const parts = url.pathname.split('/').filter(Boolean);
     const local = this._isLocal(req);
@@ -319,11 +412,13 @@ export class Hub {
       throw new RoomError(HUB_STOPPING_MESSAGE, 503);
     }
 
-    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, rooms: this.rooms.size } : { ok: true, app: 'crewroom' });
+    if (url.pathname === '/health') return sendJson(res, 200, local ? { ok: true, app: 'crewroom', version: VERSION, build: this.build, hubId: this.id, home: homeId(this.home), rooms: this.rooms.size, room: own?.code } : { ok: true, app: 'crewroom' });
+
+    if (project && !own && !this.stopping && url.pathname !== '/') throw new RoomError(`The room of ${path.basename(project)} is stopped. If you are the human: run "crewroom start" in the project folder.`, 404);
 
     if (url.pathname === '/') {
       if (!local) return sendText(res, 200, 'Crewroom. Ask your human for an invite link.\n');
-      return sendHtml(res, homePage(this));
+      return sendHtml(res, homePage(this, own));
     }
 
     if (parts[0] === 'hub') {
@@ -331,7 +426,9 @@ export class Hub {
       return this._hubApi(req, res, parts.slice(1));
     }
 
-    if (url.pathname === '/mcp') return this._mcp(req, res, { roomCode: null, local, ...mcpOptions(url) });
+    // On a project's own port, /mcp and /join mean that project's room.
+    if (url.pathname === '/mcp') return this._mcp(req, res, { roomCode: local && own ? own.code : null, local, ...mcpOptions(url) });
+    if (own && local && url.pathname === '/join') return this._roomRoute(req, res, own, ['join'], url, local);
 
     if (parts[0] === 'r' && parts[1]) {
       const room = this.room(parts[1]);
@@ -359,6 +456,7 @@ export class Hub {
     if (what === 'rooms' && req.method === 'GET') return sendJson(res, 200, { rooms: this.listRooms().map((r) => this.links(r)) });
     if (what === 'rooms' && !sub && req.method === 'POST') {
       const room = this.openRoom(body.projectRoot, { name: body.name, resetAccess: !!body.resetAccess });
+      await this._ownPort(room);
       return sendJson(res, 200, this.links(room));
     }
     if (what === 'rooms' && sub === 'close') {
@@ -425,10 +523,10 @@ export class Hub {
     }
 
     if (sub[0] === 'avatar' && sub[1]) {
-      const m = room.s.members[decodeURIComponent(sub[1].replace(/\.svg$/, ''))];
-      if (!m?.avatar) throw new RoomError('No avatar.', 404);
-      res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });
-      return res.end(avatarSvg(m.avatar));
+      const picture = avatarFile(sub[1]);
+      if (!picture) throw new RoomError('No avatar.', 404);
+      res.writeHead(200, { 'content-type': picture.type, 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });
+      return res.end(picture.data);
     }
 
     if (sub[0] === 'history') {
@@ -436,17 +534,35 @@ export class Hub {
       return sendJson(res, 200, { messages: room.dashboardMessages({ before: Number(url.searchParams.get('before')) || undefined, limit: 100 }) });
     }
 
-    // Always-on API members: added by the human from the dashboard, on this computer only.
+    // One task with its long texts (the board only gets the beginning of them).
+    if (sub[0] === 'task' && sub[1]) {
+      if (!isAdmin(req.headers['x-admin-key'] || url.searchParams.get('key'))) throw new RoomError('Forbidden', 403);
+      return sendJson(res, 200, room.taskDetails(sub[1]));
+    }
+
+    // Members the hub runs itself: added by the human from the dashboard, on this computer only.
     if (sub[0] === 'agents') {
       if (!isAdmin(req.headers['x-admin-key'] || url.searchParams.get('key'))) throw new RoomError('Forbidden', 403);
-      if (req.method === 'GET') return sendJson(res, 200, { providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, baseUrl: p.baseUrl, model: p.model, noKey: !!p.noKey })) });
-      if (!local) throw new RoomError('API members can only be added on this computer.', 403);
+      if (sub[1] && req.method === 'GET') return sendJson(res, 200, room.agents.liveOutput(decodeURIComponent(sub[1])));
+      if (req.method === 'GET') {
+        return sendJson(res, 200, {
+          clis: await detectClis({ fresh: url.searchParams.has('fresh') }),
+          providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, baseUrl: p.baseUrl, model: p.model, noKey: !!p.noKey })),
+        });
+      }
+      if (!local) throw new RoomError('Workers can only be added or changed on this computer.', 403);
       const body = await readJsonBody(req);
       try {
-        return sendJson(res, 200, await room.agents.add(body));
+        return sendJson(res, 200, sub[1] ? room.agents.update(decodeURIComponent(sub[1]), body) : await room.agents.add(body));
       } catch (err) {
         throw err instanceof RoomError ? err : new RoomError(err.message);
       }
+    }
+
+    // MCP servers from the human's apps that could be shared: names only, never their keys.
+    if (sub[0] === 'shareable') {
+      if (!isAdmin(req.headers['x-admin-key'] || url.searchParams.get('key')) || !local) throw new RoomError('Forbidden', 403);
+      return sendJson(res, 200, { servers: findServers(room.projectRoot).map((x) => ({ name: x.name, apps: x.apps, what: showServer(x) })) });
     }
 
     if (sub[0] === 'log') {
@@ -473,6 +589,7 @@ export class Hub {
       let lastSeq = 0;
       let chapter = room.s.chapter || 1;
       const seenSent = new Map(); // seq -> seen/reactions signature this dashboard has
+      const partSent = new Map(); // section -> its JSON as this dashboard has it
       const push = () => {
         // A new chapter replaced the chat: start the dashboard's feed over.
         if ((room.s.chapter || 1) !== chapter) {
@@ -492,7 +609,16 @@ export class Hub {
         }
         if (messages.length) lastSeq = messages[messages.length - 1].seq;
         else if (reset) lastSeq = room.s.seq;
-        res.write(`data: ${JSON.stringify({ ...room.snapshot({ messageLimit: 0 }), messages, meta, reset, links: this.links(room), version: VERSION, update: this.latest })}\n\n`);
+        // Only the sections that changed: most changes touch one or two of them.
+        const parts = [];
+        for (const [name, value] of Object.entries({ ...room.snapshot({ messageLimit: 0 }), links: this.links(room), version: VERSION, update: this.latest, meta, messages, reset })) {
+          const json = JSON.stringify(value === undefined ? null : value);
+          const always = ['messages', 'meta', 'reset'].includes(name);
+          if (!always && !reset && partSent.get(name) === json) continue;
+          if (!always) partSent.set(name, json);
+          parts.push(`${JSON.stringify(name)}:${json}`);
+        }
+        res.write(`data: {${parts.join(',')}}\n\n`);
       };
       let timer = null;
       const onChange = () => { if (!timer) timer = setTimeout(() => { timer = null; push(); }, 120); };
@@ -553,7 +679,7 @@ export class Hub {
         if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong dashboard key.', 403);
         return sendJson(res, 200, await room.call(action, HUMAN, args));
       }
-      if (action === 'join') return sendJson(res, 200, await room.call('join', null, { via: local ? 'cli' : 'http (public link)', ...args, token: tok }));
+      if (action === 'join') return sendJson(res, 200, await room.call('join', null, { ...args, via: local ? 'cli' : 'http (public link)', token: tok }));
       const member = room.memberByToken(tok);
       if (!member) throw new RoomError('Missing or unknown token. Join first.', 401);
       if (['wait', 'read_message', 'read_messages'].includes(action)) args.delivery = messageDelivery(res);
@@ -604,7 +730,10 @@ export class Hub {
         enableJsonResponse: true,
         onsessioninitialized: (id) => this.sessions.set(id, { transport, server, local, lastUsed: Date.now() }),
       });
-      transport.onclose = () => { if (transport.sessionId) this.sessions.delete(transport.sessionId); };
+      transport.onclose = () => {
+        if (transport.sessionId) this.sessions.delete(transport.sessionId);
+        if (!this.stopping) server.chatEnded?.();
+      };
     } else {
       // Clients without sessions: answer statelessly (tools accept a token).
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -616,6 +745,8 @@ export class Hub {
 }
 
 // ---------------- helpers ----------------
+
+const hubRunning = (message) => Object.assign(new Error(message), { code: 'HUB_RUNNING' });
 
 // Waits and reads update delivery state only after the response was written.
 function messageDelivery(res) {
@@ -686,8 +817,8 @@ function sendHtml(res, html) {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function homePage(hub) {
-  const rooms = hub.listRooms().map((r) => {
+function homePage(hub, own) {
+  const rooms = (own ? [own] : hub.listRooms()).map((r) => {
     const l = hub.links(r);
     const s = r.snapshot({ messageLimit: 0 });
     const live = s.members.filter((m) => m.status === 'working' || m.status === 'listening').length;
@@ -722,8 +853,8 @@ h2{margin:24px 0 10px;font-size:11px;font-weight:600;text-transform:uppercase;le
 code{font:12.5px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface-2);border:1px solid var(--border);padding:1px 6px;border-radius:4px;color:var(--text)}
 </style></head>
 <body><main>
-<div class="top"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></span><h1>Crewroom</h1><div class="meta"><span class="pill">v${esc(VERSION)} · ${esc(hub.localBase)}</span><span class="pill"><span class="dot ${tDot}"></span>Public: ${esc(tState)}</span></div></div>
-<h2>Open rooms</h2>
+<div class="top"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></span><h1>Crewroom</h1><div class="meta"><span class="pill">v${esc(VERSION)} · ${esc(own ? hub.baseFor(own) : hub.localBase)}</span><span class="pill"><span class="dot ${tDot}"></span>Public: ${esc(tState)}</span></div></div>
+<h2>${own ? 'This project' : 'Open rooms'}</h2>
 ${rooms ? `<div class="list">${rooms}</div>` : '<div class="card"><p class="empty">No rooms open yet. Run <code>crewroom start</code> in a project folder.</p></div>'}
 <h2>Connect your AI apps</h2>
 <div class="card"><p>Run <code>crewroom connect</code> once in a terminal to set up Claude Desktop, Claude Code, Codex, Antigravity, Cursor, Windsurf, VS Code, and Gemini CLI.</p></div>

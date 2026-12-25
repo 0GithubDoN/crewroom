@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RoomError } from './room.js';
+import { RoomError, movedMessage } from './room.js';
 import { normalizeCode, VERSION, IMAGE_EXTS, writeJson, identityPath } from './util.js';
 import { formatWait, formatMessage, formatPlain, compactJson } from './format.js';
 
@@ -38,21 +38,34 @@ export function createMcpServer(ctx) {
     },
   );
 
-  const who = () => {
-    let found = ctx.token && hub.findMember(ctx.token);
+  // One connection can carry several chats (Codex), so the identity belongs to the chat.
+  const chats = new Map(); // chat -> { token, joined }
+  const chatOf = (extra) => (ctx.local && extra?._meta?.['crewroom/chat']) || '';
+  const foldersOf = (extra) => (ctx.local ? extra?._meta?.['crewroom/folders'] : null);
+  if (ctx.token) chats.set('', { token: ctx.token });
+  server.chatEnded = () => {
+    for (const [chat, { token, joined }] of chats) if (chat && joined) hub.findMember(token)?.room.chatEnded(chat);
+  };
+
+  const who = (extra) => {
+    const chat = chatOf(extra);
+    const known = chats.get(chat);
+    let found = known && hub.findMember(known.token);
+    if (found && known.joined && chat && found.member.chat && found.member.chat !== chat) throw new RoomError(movedMessage(found.member), 409);
     // The app restarted its connection (new process, hub update, expired session): if exactly
     // one member came from this app and was in the room moments ago, it is this one coming back,
     // so carry on without a rejoin. Only recent ones: rooms stay open for days, and an old member
     // of another project's room must not silently capture a new chat (it then never gets the
     // messages of the room it was meant to be in).
-    if (!found && !ctx.token) {
+    if (!found && !known) {
       const app = server.server.getClientVersion?.()?.name;
-      const rooms = ctx.roomCode ? [hub.room(ctx.roomCode)].filter(Boolean) : hub.listRooms();
+      const { room: own } = hub.roomForChat(foldersOf(extra));
+      const rooms = ctx.roomCode ? [hub.room(ctx.roomCode)].filter(Boolean) : own ? [own] : hub.listRooms();
       const recent = (m) => Date.now() - (m.lastSeen || 0) < RESUME_WINDOW_MS;
       const matches = app ? rooms.flatMap((room) => Object.values(room.s.members).filter((m) => m.client?.name === app && recent(m)).map((member) => ({ room, member }))) : [];
       if (matches.length === 1) {
         found = matches[0];
-        ctx.token = found.member.token;
+        chats.set(chat, { token: found.member.token });
         ctx.resumed = `(Reconnected you as ${found.member.name} in room "${found.room.s.name}" (${found.room.projectRoot}). Wrong room? Call join_room with the right invite.) `;
       }
     }
@@ -66,10 +79,12 @@ export function createMcpServer(ctx) {
   /** Run a room action for the joined member; `format` turns the result into text. Counts the tokens it costs. */
   const act = (action, mapArgs = (a) => a, format) => async (args = {}, extra) => {
     try {
-      const { room, member } = who();
+      const { room, member } = who(extra);
       const [name, mapped] = typeof action === 'function' ? action(args) : [action, mapArgs(args, extra)];
       const result = await room.call(name, member, mapped);
-      const out = text(format ? format(result) : result);
+      // A shared MCP server's own answer (text and pictures) goes through as it is.
+      const out = Array.isArray(result?.content) ? { content: result.content.map((c) => ({ ...c })), isError: result.isError || undefined } : text(format ? format(result) : result);
+      if (out.content[0].type !== 'text') out.content.unshift({ type: 'text', text: '' });
       if (ctx.resumed) {
         out.content[0].text = ctx.resumed + out.content[0].text;
         ctx.resumed = null;
@@ -85,7 +100,7 @@ export function createMcpServer(ctx) {
   // a lite set without the room's file tools: fewer definitions resent with every request.
   const LITE_SKIP = new Set(['list_files', 'read_file', 'search_files', 'project_changes', 'write_file', 'edit_file', 'restore_file', 'run_command']);
   // Small models make fewer mistakes with fewer tools: the minimal set is just the core loop.
-  const MINIMAL = new Set(['join_room', 'wait_for_updates', 'send_message', 'update_task', 'read_messages', 'memory']);
+  const MINIMAL = new Set(['join_room', 'wait_for_updates', 'send_message', 'update_task', 'read_messages', 'memory', 'toolbox']);
   const tool = (name, description, shape, annotations, handler, meta) => {
     if (ctx.profile === 'lite' && LITE_SKIP.has(name)) return;
     if (ctx.profile === 'minimal' && !MINIMAL.has(name)) return;
@@ -93,27 +108,28 @@ export function createMcpServer(ctx) {
   };
   const defaultWait = Math.min(Math.max(Number(ctx.defaultWait) || 45, 5), 3600);
   // The style list is long and would be resent with every request; a wrong style returns it.
-  const AVATAR_HINT = 'Picture: "style:seed", e.g. "lorelei:sunny" (a wrong style lists them all).';
+  const AVATAR_HINT = 'Your picture, e.g. "cactus" (a wrong name lists them all).';
 
   // ---------------- room ----------------
 
   tool(
     'join_room',
-    'Join with the invite code or link. Rejoining (e.g. in a fresh chat)? Pass your token: you get back the summary, your checkpoint and your tasks.',
+    'Join. In a project folder with a room no invite is needed. New chat: join under your usual name (or with your token) and you get back your checkpoint, tasks and the summary.',
     {
-      invite: z.string().optional().describe('Invite code (ABCD-EFGH-JKLM) or link.'),
+      invite: z.string().optional().describe('Code (ABCD-EFGH-JKLM) or link.'),
       name: z.string().describe('Short name others @mention, e.g. "ChatGPT".'),
       app: z.string().optional().describe('App you run in.'),
       model: z.string().optional().describe('Your exact model, as far as you know it.'),
-      capabilities: z.array(z.string()).optional().describe('e.g. image-generation, terminal.'),
+      capabilities: z.array(z.string()).optional().describe('Skills, and the MCP servers you have, e.g. image-generation, blender.'),
       avatar: z.string().optional().describe(AVATAR_HINT),
       lead: z.boolean().optional().describe('Become lead if there is none.'),
       listen: z.enum(['focus', 'all']).optional().describe('Default: focus for members, all for the lead.'),
       token: z.string().optional().describe('Your token, to come back as yourself.'),
     },
     WRITE,
-    async (args) => {
+    async (args, extra) => {
       try {
+        const chat = chatOf(extra);
         const inviteCode = args.invite ? normalizeCode(args.invite) : null;
         if (args.invite && !inviteCode) throw new RoomError('That does not look like a Crewroom invite code (ABCD-EFGH-JKLM, or a link containing /r/ABCD-EFGH-JKLM).');
         if (ctx.roomCode && inviteCode && ctx.roomCode !== inviteCode) {
@@ -130,14 +146,17 @@ export function createMcpServer(ctx) {
         }
         if (!room) {
           const open = hub.listRooms();
-          if (ctx.local && open.length === 1) room = open[0];
+          const own = hub.roomForChat(foldersOf(extra));
+          if (own.room) room = own.room;
+          else if (own.stopped) throw new RoomError(`The room of this project (${own.stopped}) is stopped. Ask the human to run "crewroom start" there.`, 404);
+          else if (ctx.local && open.length === 1) room = open[0];
           else if (!open.length) throw new RoomError('No room is open. Ask the human to run "crewroom start" in their project folder, then give you the invite code.', 404);
           else throw new RoomError('Which room? Ask the human for the invite code and pass it as "invite".');
         }
         // The app's real name and version, from the MCP handshake (the model can't misreport this one).
         const client = server.server.getClientVersion?.();
-        const result = await room.call('join', null, { ...args, client, via: ctx.local ? 'mcp (local)' : 'mcp (public link)' });
-        ctx.token = result.your_token;
+        const result = await room.call('join', null, { ...args, client, via: ctx.local ? 'mcp (local)' : 'mcp (public link)', chat: chat || undefined, rejoin: !!extra?._meta?.['crewroom/rejoin'] });
+        chats.set(chat, { token: result.your_token, joined: true });
         // Same identity in a terminal on this computer: `crewroom wait --as Name` just works.
         if (ctx.local && hub.home) {
           try {
@@ -165,7 +184,7 @@ export function createMcpServer(ctx) {
     // Public links go through a tunnel that drops requests after ~100s, so keep those waits shorter.
     act('wait', (a, extra) => {
       const seconds = a.timeout_seconds ?? defaultWait;
-      return { ...a, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), text_digest: true, signal: extra?.signal, delivery: ctx.messageDelivery?.() };
+      return { ...a, chat: chatOf(extra) || undefined, timeout_seconds: ctx.local ? seconds : Math.min(seconds, 90), text_digest: true, signal: extra?.signal, delivery: ctx.messageDelivery?.() };
     }, formatWait),
   );
 
@@ -193,13 +212,13 @@ export function createMcpServer(ctx) {
 
   tool(
     'ask_member',
-    'Give work to teammates; results come back to you. to: name(s), "auto" or "auto:<skill>" (by skill, rank, usage), or empty for anyone. Small tasks with done_when and a check (runs on finish; failing sends it back).',
+    'Give work to teammates; results come back to you. to: name(s), "auto" or "auto:<skill>", or empty for anyone. Small tasks with done_when and a check (runs on finish; failing sends it back).',
     {
       title: z.string(),
       details: z.string().optional().describe('Instructions.'),
       done_when: z.string().optional().describe('Acceptance criteria.'),
       check: z.string().optional().describe('Command or toolbox name (e.g. "npm test"), or "manual".'),
-      difficulty: z.enum(['easy', 'normal', 'hard']).optional().describe('auto routing: hard -> top ranks, easy -> juniors.'),
+      difficulty: z.enum(['easy', 'normal', 'hard']).optional(),
       to: z.string().optional(),
       kind: z.enum(['task', 'review', 'fix', 'question', 'asset', 'research', 'report']).optional(),
       files: z.array(z.string()).optional(),
@@ -207,6 +226,26 @@ export function createMcpServer(ctx) {
     },
     WRITE,
     act('ask'),
+  );
+
+  tool(
+    'plan_work',
+    'Lead: hand out a whole plan. Tasks run in parallel; one with "after" (keys/ids) starts when those are done. List the files each changes. reviewer: name or auto.',
+    {
+      tasks: z.array(z.object({
+        key: z.string(),
+        title: z.string(),
+        details: z.string().optional(),
+        files: z.array(z.string()).optional(),
+        after: z.array(z.string()).optional(),
+        to: z.string().optional().describe('Default auto.'),
+        done_when: z.string().optional(),
+        check: z.string().optional(),
+        reviewer: z.string().optional(),
+      })),
+    },
+    WRITE,
+    act('plan'),
   );
 
   tool(
@@ -282,19 +321,22 @@ export function createMcpServer(ctx) {
 
   tool(
     'toolbox',
-    'Shared commands by name (lint, test...). list | add (name, command, description) | run | remove. Approved entries can auto-run when enabled.',
-    { action: z.enum(['list', 'add', 'run', 'remove']), name: z.string().optional(), command: z.string().optional(), description: z.string().optional(), wait_seconds: z.number().optional() },
+    'The team\'s shared commands (lint, test...) and MCP servers. list (name "server" shows its tools, "server.word" searches them) | run (a command, or "server.tool" with args) | add (name + command; name alone shares an MCP server from your human\'s apps) | remove.',
+    { action: z.enum(['list', 'add', 'run', 'remove']), name: z.string().optional(), args: z.record(z.string(), z.any()).optional(), command: z.string().optional(), description: z.string().optional(), wait_seconds: z.number().optional() },
     WRITE,
-    act('toolbox'),
+    act('toolbox', (a) => ({ ...a, _blocks: true })),
   );
 
 
   tool(
     'lead_action',
-    'Lead only. new_chapter (value=summary): archive chat, continue fresh. summary/brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause/resume (name or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
-    { action: z.enum(['new_chapter', 'summary', 'knowledge', 'rank', 'pause', 'resume', 'stop', 'lead', 'brief', 'focus']), name: z.string().optional(), value: z.string().optional() },
+    'Lead only. goal (value: what must be true in the end; the team works until it is), goal_done (value: how you checked), goal_stuck (value: your need), goal_stop. new_chapter (value=summary): archive chat, continue fresh. summary/brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause/resume (name or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
+    { action: z.enum(['goal', 'goal_done', 'goal_stuck', 'goal_stop', 'new_chapter', 'summary', 'knowledge', 'rank', 'pause', 'resume', 'stop', 'lead', 'brief', 'focus']), name: z.string().optional(), value: z.string().optional(), check: z.string().optional().describe('Command that proves the goal.') },
     WRITE,
     act((a) => {
+      if (a.action === 'goal') return ['set_goal', { text: a.value, check: a.check }];
+      if (a.action === 'goal_stop') return ['stop_goal', {}];
+      if (a.action.startsWith('goal_')) return ['finish_goal', { summary: a.value, status: a.action === 'goal_stuck' ? 'stuck' : 'done' }];
       if (['pause', 'resume', 'stop'].includes(a.action) && a.name) return ['control_member', { name: a.name, action: a.action, reason: a.value }];
       if (a.action === 'stop') throw new RoomError('stop needs the member name.');
       if (a.action === 'new_chapter') return ['new_chapter', { summary: a.value }];
@@ -315,11 +357,11 @@ export function createMcpServer(ctx) {
 
   tool('list_files', 'List project files.', { dir: z.string().optional(), depth: z.number().optional() }, RO, act('list_files'));
 
-  tool('read_file', 'Read a project file (images are returned as images).', { path: z.string(), start_line: z.number().optional(), end_line: z.number().optional() }, RO, async (args) => {
+  tool('read_file', 'Read a project file (images are returned as images).', { path: z.string(), start_line: z.number().optional(), end_line: z.number().optional() }, RO, async (args, extra) => {
     const ext = path.extname(String(args.path || '')).toLowerCase();
-    if (!IMAGE_EXTS.has(ext)) return act('read_file')(args);
+    if (!IMAGE_EXTS.has(ext)) return act('read_file')(args, extra);
     try {
-      const { room } = who();
+      const { room } = who(extra);
       const { abs, rel } = room.safePath(args.path);
       if (!fs.existsSync(abs)) throw new RoomError(`${rel} does not exist.`, 404);
       const data = fs.readFileSync(abs);
@@ -332,7 +374,7 @@ export function createMcpServer(ctx) {
 
   tool('search_files', 'Search text in project files.', { query: z.string(), dir: z.string().optional(), max_results: z.number().optional() }, RO, act('search_files'));
   tool('project_changes', 'Git status, diff and recent commits (review others\' work).', { path: z.string().optional() }, RO, act('project_changes'));
-  tool('claim_file', 'Claim files before editing (path, or paths/globs like "a/*.txt"); release: true when done; no path = list claims.', { path: z.string().optional(), paths: z.array(z.string()).optional(), note: z.string().optional(), release: z.boolean().optional() }, WRITE,
+  tool('claim_file', 'Claim files before editing (path, or paths/globs like "a/*.txt"); release: true when done; no path = list claims. "tool:unity" reserves a tool only one can use at a time (also in a task\'s files).', { path: z.string().optional(), paths: z.array(z.string()).optional(), note: z.string().optional(), release: z.boolean().optional() }, WRITE,
     act((a) => (a.release ? ['release_file', { path: a.path, paths: a.paths }] : ['claim_file', { path: a.path, paths: a.paths, note: a.note }])));
   tool('write_file', 'Create or overwrite a project file (old version kept). Claim it first.', { path: z.string(), content: z.string() }, DESTRUCTIVE, act('write_file'));
   tool('edit_file', 'Replace exact text in a file (old_text must match once unless replace_all).', { path: z.string(), old_text: z.string(), new_text: z.string(), replace_all: z.boolean().optional() }, DESTRUCTIVE, act('edit_file'));
@@ -356,9 +398,9 @@ export function createMcpServer(ctx) {
       to: z.string().optional(),
     },
     WRITE,
-    async (args = {}) => {
+    async (args = {}, extra) => {
       try {
-        const { room, member } = who();
+        const { room, member } = who(extra);
         const { file, ...rest } = args;
         if (file) {
           // ChatGPT turns a declared file param into { download_url, file_id, mime_type, file_name }.
@@ -383,9 +425,9 @@ export function createMcpServer(ctx) {
     { 'openai/fileParams': ['file'] },
   );
 
-  tool('get_asset', 'Open a shared file (images come back as images).', { asset_id: z.string() }, RO, async (args) => {
+  tool('get_asset', 'Open a shared file (images come back as images).', { asset_id: z.string() }, RO, async (args, extra) => {
     try {
-      const { room } = who();
+      const { room } = who(extra);
       const a = room.assetFile(args.asset_id);
       if (!a || !fs.existsSync(a.file)) throw new RoomError(`No shared file with id ${args.asset_id}.`, 404);
       const data = fs.readFileSync(a.file);
@@ -412,5 +454,14 @@ export function createMcpServer(ctx) {
     act((a) => (a.command_id ? ['command_result', { command_id: a.command_id, wait_seconds: a.wait_seconds }] : ['run_command', a])),
   );
 
+  // Leave out what no model needs: apps resend these definitions with every request.
+  const handlers = server.server._requestHandlers;
+  const list = handlers?.get?.('tools/list');
+  if (list) {
+    handlers.set('tools/list', async (...a) => {
+      const result = await list(...a);
+      return { ...result, tools: result.tools.map(({ execution: _, inputSchema: { $schema: _s, ...inputSchema }, ...t }) => ({ ...t, inputSchema })) };
+    });
+  }
   return server;
 }

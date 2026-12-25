@@ -1,7 +1,7 @@
 {
   "name": "crewroom",
-  "version": "1.0.3",
-  "description": "One room, all your AIs, one project. Claude, ChatGPT, Codex, Antigravity, Gemini, Cursor and more join the same project from their own apps and work together as a team while you watch live.",
+  "version": "2.2.0",
+  "description": "Set a goal, and a crew of AIs plans it, splits it, builds it and checks it on your computer. Claude, Codex, Gemini, OpenCode, ChatGPT, Cursor, local models and more in one room, on one project.",
   "type": "module",
   "bin": {
     "crewroom": "bin/crewroom.js"
@@ -14,7 +14,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=1",
+    "test": "node --test",
     "start": "node bin/crewroom.js start",
     "shots": "node scripts/shots.js"
   },
@@ -39,20 +39,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@dicebear/avataaars": "^9.4.2",
-    "@dicebear/bottts": "^9.4.2",
-    "@dicebear/bottts-neutral": "^9.4.2",
-    "@dicebear/core": "^9.4.3",
-    "@dicebear/glass": "^9.4.2",
-    "@dicebear/icons": "^9.4.2",
-    "@dicebear/identicon": "^9.4.2",
-    "@dicebear/lorelei": "^9.4.2",
-    "@dicebear/notionists": "^9.4.2",
-    "@dicebear/open-peeps": "^9.4.2",
-    "@dicebear/pixel-art": "^9.4.2",
-    "@dicebear/rings": "^9.4.2",
-    "@dicebear/shapes": "^9.4.2",
-    "@dicebear/thumbs": "^9.4.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "diff": "^7.0.0",
     "zod": "^4.6.7"

@@ -1,47 +1,41 @@
-// Avatars drawn locally with DiceBear (no network). Each AI picks a style and a
-// seed; the same pair always draws the same picture. Only styles whose artwork is
-// CC0 or "free for personal and commercial use" are included (no attribution needed).
+// Crewroom's own avatars: the pictures in public/avatars, one file each, named after what it shows (cactus.webp).
 
-import { createAvatar } from '@dicebear/core';
-import * as bottts from '@dicebear/bottts';
-import * as botttsNeutral from '@dicebear/bottts-neutral';
-import * as avataaars from '@dicebear/avataaars';
-import * as lorelei from '@dicebear/lorelei';
-import * as notionists from '@dicebear/notionists';
-import * as openPeeps from '@dicebear/open-peeps';
-import * as pixelArt from '@dicebear/pixel-art';
-import * as thumbs from '@dicebear/thumbs';
-import * as shapes from '@dicebear/shapes';
-import * as identicon from '@dicebear/identicon';
-import * as rings from '@dicebear/rings';
-import * as glass from '@dicebear/glass';
-import * as icons from '@dicebear/icons';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 
-export const AVATAR_STYLES = {
-  bottts, 'bottts-neutral': botttsNeutral, avataaars, lorelei, notionists, 'open-peeps': openPeeps,
-  'pixel-art': pixelArt, thumbs, shapes, identicon, rings, glass, icons,
-};
-export const AVATAR_STYLE_NAMES = Object.keys(AVATAR_STYLES);
+const DIR = new URL('../public/avatars/', import.meta.url);
+const TYPES = { webp: 'image/webp', png: 'image/png', svg: 'image/svg+xml' };
+const files = new Map();
+try {
+  for (const f of fs.readdirSync(DIR).sort()) {
+    const m = f.match(/^([a-z][a-z0-9-]*)\.(webp|png|svg)$/);
+    if (m) files.set(m[1], { file: new URL(f, DIR), type: TYPES[m[2]] });
+  }
+} catch {} // no pictures: the dashboard shows initials
 
-/** Accepts "style", "style:seed" or {style, seed}; returns a valid {style, seed} or throws a helpful message. */
-export function parseAvatar(input, fallbackSeed) {
-  if (!input) return null;
-  let style;
-  let seed;
-  if (typeof input === 'object') ({ style, seed } = input);
-  else [style, ...seed] = String(input).split(':'), (seed = seed.join(':'));
-  style = String(style || '').trim().toLowerCase();
-  if (!AVATAR_STYLES[style]) throw new Error(`Unknown avatar style "${style}". Choose one of: ${AVATAR_STYLE_NAMES.join(', ')}.`);
-  seed = String(seed || fallbackSeed || 'crewroom').trim().slice(0, 60);
-  return { style, seed };
+export const AVATARS = [...files.keys()];
+const cache = new Map();
+
+/** The picture as { type, data }, or null. */
+export function avatarFile(name) {
+  const f = files.get(name);
+  if (!f) return null;
+  if (!cache.has(name)) cache.set(name, { type: f.type, data: fs.readFileSync(f.file) });
+  return cache.get(name);
 }
 
-const cache = new Map();
-export function avatarSvg({ style, seed }) {
-  const key = `${style}:${seed}`;
-  if (!cache.has(key)) {
-    if (cache.size > 500) cache.clear();
-    cache.set(key, createAvatar(AVATAR_STYLES[style], { seed, radius: 50 }).toString());
-  }
-  return cache.get(key);
+/** A picture for `seed` that as few as possible of `used` have; the same seed gets the same one while it is free. */
+export function pickAvatar(seed, used = []) {
+  if (!AVATARS.length) return null;
+  const count = (a) => used.filter((u) => u === a).length;
+  const least = Math.min(...AVATARS.map(count));
+  const free = AVATARS.filter((a) => count(a) === least);
+  return free[createHash('sha256').update(String(seed)).digest().readUInt32BE(0) % free.length];
+}
+
+/** The name of an existing picture, or an error that lists them. */
+export function parseAvatar(input) {
+  const name = String(input ?? '').trim().toLowerCase();
+  if (!files.has(name)) throw new Error(`No avatar "${name.slice(0, 40)}". Choose one of: ${AVATARS.join(', ')}.`);
+  return name;
 }

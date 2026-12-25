@@ -14,6 +14,21 @@ export const CLI_PATH = fileURLToPath(new URL('../bin/crewroom.js', import.meta.
 export const DEFAULT_PORT = 7777;
 export const PROJECT_DIR = '.crewroom';
 
+/** Where a path really is: links and other spellings resolved in the part of it that exists. */
+export function realPath(p) {
+  const abs = path.resolve(p);
+  for (let at = abs; ; at = path.dirname(at)) {
+    try {
+      return path.join(fs.realpathSync.native(at), path.relative(at, abs));
+    } catch {
+      if (path.dirname(at) === at) return abs;
+    }
+  }
+}
+
+/** One folder can have several names (a link to it; /var and /private/var on macOS), but it is one project. */
+export const sameFolder = (a, b) => path.relative(a, b) === '' || path.relative(realPath(a), realPath(b)) === '';
+
 /** Fingerprint the installed runtime, including dashboard changes at the same version. */
 export function buildStamp() {
   const base = new URL('../', import.meta.url);
@@ -57,11 +72,22 @@ export function readJson(file, fallback = null) {
   }
 }
 
-export function writeJson(file, data, { mode, replacer } = {}) {
+export function writeJson(file, data, { mode, replacer, indent = 2 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, replacer, 2), mode ? { mode } : undefined);
-  fs.renameSync(tmp, file);
+  fs.writeFileSync(tmp, JSON.stringify(data, replacer, indent), mode ? { mode } : undefined);
+  // On Windows an antivirus or indexer can hold the file for a moment: try again before giving up.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(tmp, file);
+    } catch (err) {
+      if (attempt > 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 15);
+    }
+  }
 }
 
 export const secret = (bytes = 18) => randomBytes(bytes).toString('base64url');
