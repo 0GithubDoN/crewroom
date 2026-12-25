@@ -60,6 +60,8 @@ fs.mkdirSync(tmpHome, { recursive: true });
 
 process.env.CREWROOM_HOME = tmpHome;
 
+const FAKE_MCP = { command: process.execPath, args: [fileURLToPath(new URL('../test-support/fake-mcp.js', import.meta.url))] };
+
 /** A room in the middle of a goal, with everything the page can show. */
 async function seedRoom(hub, folderName, count) {
   const dir = path.join(tmpRoot, folderName);
@@ -123,6 +125,11 @@ async function seedRoom(hub, folderName, count) {
     await work('Look for', 'DeepSeek', 6);
     photos.reviewer = lead.id;
   }
+
+  // One MCP server everybody uses, and one that waits for the human.
+  fs.writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'shop-preview': FAKE_MCP, 'shop-photos': FAKE_MCP } }));
+  await room.call('toolbox', HUMAN, { action: 'add', name: 'shop-preview' });
+  await room.call('toolbox', members.Gemini, { action: 'add', name: 'shop-photos' });
 
   const said = await room.call('send', HUMAN, { text: 'Use the test payment provider only. No real cards.' });
   await room.call('react', lead, { seq: said.seq, emoji: '👍' });
@@ -339,6 +346,25 @@ export default async ({ kind, prompt }) => {
       await fill('#dlg [name=humanName]', 'Sam');
       await click('#dlg button.main');
       await until('the name', () => room.s.settings.humanName === 'Sam');
+    });
+    await step('share an MCP server, allow one an AI asks for, stop sharing', async () => {
+      fs.writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'walk-one': FAKE_MCP, 'walk-two': FAKE_MCP } }));
+      await click('[data-tab=log]');
+      await until('the log', () => evalJs('!!document.querySelector("[data-do=shareServer]")'));
+      await click('[data-do=shareServer]');
+      await until('the servers', () => evalJs('!!document.querySelector("#dlg option[value=walk-one]")'));
+      await fill('#dlg [name=name]', 'walk-one');
+      await click('#dlg button.main');
+      await until('its tools', () => page(() => /walk-one\s+4 tools/.test(document.querySelector('#serverBox').innerText)));
+      await room.call('toolbox', Object.values(room.s.members)[0], { action: 'add', name: 'walk-two' });
+      await until('the question', () => evalJs('!!document.querySelector("#needs [data-tool-ok=walk-two]")'));
+      await click('#needs [data-tool-ok=walk-two]');
+      await until('both servers', () => evalJs('document.querySelectorAll("#serverBox [data-tool-del]").length === 2'));
+      await click('#serverBox [data-tool-del=walk-one]');
+      await click('#dlg button.main');
+      await until('one server', () => evalJs('document.querySelectorAll("#serverBox [data-tool-del]").length === 1'));
+      if (!await page((p) => document.querySelector('#menu').textContent.includes(`always on port ${p}`), hub.links(room).port)) throw new Error('the menu does not name the port');
+      await click('[data-tab=tasks]');
     });
     await step('pause, resume and remove an AI', async () => {
       await click('.who');

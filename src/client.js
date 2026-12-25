@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { askHub } from './lock.js';
 import { buildStamp, homeDir, hubFile, readJson, writeJson, CLI_PATH, DEFAULT_PORT, PROJECT_DIR } from './util.js';
 
 const pauseFile = (home) => path.join(home, 'hub.pause.json');
@@ -26,9 +27,9 @@ export function clearPause(home, pause) {
   }
 }
 
-async function health(port) {
+async function health(port, timeout = 1500) {
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) });
+    const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(timeout) });
     return r.ok ? await r.json() : null;
   } catch {
     return null;
@@ -37,10 +38,18 @@ async function health(port) {
 
 /** Info of the running hub, or null. */
 export async function runningHub(home = homeDir()) {
-  const info = readJson(hubFile(home));
-  if (!info?.port) return null;
-  const h = await health(info.port);
-  return h?.app === 'crewroom' && h.hubId === info.hubId ? { ...info, version: h.version, build: h.build } : null;
+  const check = async (timeout) => {
+    const info = readJson(hubFile(home));
+    if (!info?.port) return null;
+    const h = await health(info.port, timeout);
+    return h?.app === 'crewroom' && h.hubId === info.hubId ? { ...info, version: h.version, build: h.build } : null;
+  };
+  const found = await check();
+  if (found) return found;
+  // hub.json is missing or wrong, or the hub is slow: ask the lock, so that a hub that does run is
+  // never overlooked (a second one would split the team). Being asked, it also repairs hub.json.
+  const holder = await askHub(home);
+  return holder?.port && !holder.stopping ? check(8000) : null;
 }
 
 export async function stopHub(info, home) {
@@ -104,6 +113,7 @@ async function launchHub(home, port, quietSpawn) {
     await delay(150);
     const info = await runningHub(home);
     if (info) return info;
+    if (child.exitCode !== null && child.exitCode !== 0) break; // it said why in the log
   }
   const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').slice(-12).join('\n') : '';
   if (!quietSpawn) console.error(tail);

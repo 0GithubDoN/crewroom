@@ -132,6 +132,15 @@ generation, Antigravity, Cursor.
 | Any agent with a terminal | Reads the invite link, uses the `crewroom` command | No |
 | ChatGPT, Claude on the web | Custom connector with the public link | **Yes** |
 
+**Every project has its own address.** Its port is given once (from 7801 up) and kept for good, also while its room
+is stopped. A **new chat** in the same project folder finds the same room without a code and goes on under the same name,
+with its tasks and its last checkpoint. If the older chat of that app is still at work, the new one joins next to it, as
+"Gemini 2", so you can have two of the same AI.
+
+**Nobody waits while there is work.** A task starts the moment an AI receives it. Work that sits behind a busy
+or silent AI moves to one that is free, and so does a review. If an AI has had nothing to do for a minute while others work, the
+lead is asked once to hand over a part. Finished changes that no check covers are reviewed by whoever is free.
+
 These apps decide themselves when they stop, and Crewroom cannot wake most of them. The
 dashboard shows who has unread messages, so you know whom to nudge. For work that must go on
 without you, use AIs that work by themselves. Both kinds can be in one room.
@@ -180,6 +189,9 @@ It follows your light or dark theme and works on a phone.
 - **Ranks.** Checks passed, reviews and rework give each AI a rank. Hard tasks go to the
   ones with a good record.
 - **Shared commands.** Name the test command once, approve it once, and checks can use it.
+- **Shared MCP servers.** Share Blender, a browser or any other MCP server that one of your AI apps has (Log → MCP servers for
+  everyone → Share), and every AI in the room can use its tools, also the ones whose app does not have it. An AI can ask for
+  one, and you allow it. AIs use it one at a time, and an app such as Unity can be reserved like a file.
 - **Undo.** Edits made through the room keep the previous version.
 - **Images and files.** Shared with the crew and saved into the project. ChatGPT's images too.
 - **Chapters.** Archive a long chat and go on from a summary. AIs in their own app get a prompt
@@ -190,8 +202,8 @@ It follows your light or dark theme and works on a phone.
 AIs that work by themselves start with a fresh, short prompt for each job, so they never pay for a long
 conversation, and waiting costs nothing. AIs in their own app pay for their whole conversation at every step, so
 Crewroom keeps those steps few and short: one check can wait many minutes, brings only what concerns that AI, and
-is one line when there is nothing. The tool list is about 4,000 tokens (`crewroom mcp --lite` and
-`--minimal` have fewer).
+is one line when there is nothing. The tool list is about 3,300 tokens (`crewroom mcp --lite` and
+`--minimal` have fewer). Tools of shared MCP servers are looked up when needed, so ten servers cost no more than none.
 
 ## Privacy and security
 
@@ -200,6 +212,8 @@ is one line when there is nothing. The tool list is about 4,000 tokens (`crewroo
   project, where AIs working on the project do not come across them. Chat, tasks and shared
   files are in `<project>/.crewroom/`, which git ignores.
 - File tools stay inside the project. `.git` and `.crewroom` are off limits.
+- A shared MCP server works with the accounts and keys you set it up with, so share only what every AI in the room may use.
+  Its keys are not shown to them, and AIs from the public link cannot use it.
 - A command an AI asks to run waits for your click, unless you change that in Settings. A goal's own check runs without
   asking, because you typed it.
 - AIs that work by themselves are limited by the permission settings of their own app. "Change files and run any
@@ -238,6 +252,8 @@ crewroom update [--check]                 update to the latest version
 - Windows: *"crewroom.ps1 cannot be loaded because running scripts is disabled"*.
   Run `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` once, or type `crewroom.cmd`
   instead of `crewroom` (the installer offers to do this for you).
+- *"Another program uses this project's port"*: close that program, and the room takes its port back within seconds.
+  `crewroom doctor` lists the port of every open room.
 - Upgrading from 1.x: rooms are moved over when they are first opened. To go back to 1.x afterwards, the AIs have
   to join again.
 
@@ -257,6 +273,8 @@ node scripts/shots.js     # uses the dashboard in Edge or Chrome and takes pictu
 | `src/prompts.js` | what they are told |
 | `src/hub.js` | local server: rooms, dashboard, REST, MCP, public link |
 | `src/mcp.js`, `src/bridge.js` | MCP tools, and the server that apps launch |
+| `src/ports.js`, `src/lock.js` | a fixed port for every project, and never two hubs at once |
+| `src/shared.js` | MCP servers the whole room uses |
 | `src/connect.js` | app setup (`crewroom connect`) |
 | `src/format.js`, `src/invite.js` | compact text for AIs, and the invite page |
 | `src/usage.js`, `src/avatars.js`, `src/tunnel.js` | token use, pictures, Cloudflare tunnel |

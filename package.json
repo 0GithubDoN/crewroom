@@ -1,6 +1,6 @@
 {
   "name": "crewroom",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Set a goal, and a crew of AIs plans it, splits it, builds it and checks it on your computer. Claude, Codex, Gemini, OpenCode, ChatGPT, Cursor, local models and more in one room, on one project.",
   "type": "module",
   "bin": {

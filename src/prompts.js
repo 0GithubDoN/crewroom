@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { formatMessage } from './format.js';
 import { savedDiff } from './taskdiff.js';
-import { HUMAN_ID } from './room.js';
+import { HUMAN_ID, realFiles } from './room.js';
 
 const MAX_DIFF = 40_000;
 const MAX_FILES = 60_000;
@@ -95,7 +95,7 @@ export function taskPrompt(room, m, t) {
     back ? `YOUR EARLIER ATTEMPT WAS SENT BACK. What must change:\n${cut(back.note || 'see the review', 4000)}` : '',
     failed ? `THE CHECK FAILED after your earlier attempt (your changes are still in the files):\n${cut(failed.output || '', 4000)}` : '',
     facts(room, m, `${t.title} ${(t.files || []).join(' ')} ${deps.map((d) => d.title).join(' ')}`),
-    m.agent.cli ? '' : fileContents(room, t.files),
+    m.agent.cli ? '' : fileContents(room, realFiles(t)),
     [
       m.agent.cli ? `Do the whole task now with your own tools, then stop.${canEdit && m.agent.access !== 'full' && !['codex', 'command'].includes(m.agent.cli) ? ' You can read and change files but not run commands, so do not look for a way to: read your work through once more instead.' : ''}` : canEdit ? FILE_BLOCKS : 'You have no tools: answer from what is in this prompt and what you know.',
       'If it cannot be done, say why and use status "blocked". Do not do other work you notice; mention it in the result.',
@@ -127,7 +127,7 @@ export function reviewPrompt(room, m, t, problem) {
     `REVIEW task ${t.id}, done by ${room._nameOf(t.owner)}: ${t.title}${t.details ? `\n${cut(t.details, 6000)}` : ''}${t.doneWhen ? `\nDone when: ${t.doneWhen}` : ''}`,
     `What they reported: ${cut(t.result || '(nothing)', 3000)}`,
     diff ? `The change:\n${cut(diff, MAX_DIFF)}` : `No recorded text change.${t.files?.length ? ` Files: ${t.files.join(', ')}` : ''}`,
-    hasTools(m) ? 'Read the files around the change if you need to (you can only read).' : fileContents(room, t.files),
+    hasTools(m) ? 'Read the files around the change if you need to (you can only read).' : fileContents(room, realFiles(t)),
     `Look for real problems: does it do what was asked, is it correct, does it break something else? Ask for changes only for those, not for taste. ${HONEST}`,
     problem ? `Your previous answer could not be used: ${problem}` : '',
     `${JSON_ONLY}\n{"verdict": "approve|changes", "note": "for changes: exactly what is wrong and what to do", "rating": 1-5}`,

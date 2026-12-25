@@ -4,6 +4,8 @@
 // transparently if the hub restarts.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -12,6 +14,7 @@ import { homeDir } from './util.js';
 
 const REINIT_ID = '__crewroom_reinit__';
 const REJOIN_ID = '__crewroom_rejoin__';
+const ROOTS_ID = '__crewroom_roots__';
 const CHUNK_SECONDS = Number(process.env.CREWROOM_WAIT_CHUNK) || 270; // env: tests only
 const KEEPALIVE_MS = Number(process.env.CREWROOM_KEEPALIVE_MS) || 20_000; // env: tests only
 const log = (...a) => process.stderr.write(`[crewroom] ${a.join(' ')}\n`);
@@ -45,8 +48,33 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
   let initRequest = null;
   let initialized = false;
   let reconnecting = null;
-  let token = null; // remembered from join_room, so a reconnect restores the member identity
-  const joinIds = new Set();
+  // chat -> token, remembered from join_room, so a reconnect restores the member identity.
+  const tokens = new Map();
+  const joinIds = new Map(); // app request id -> chat
+
+  // Which conversation this is, and which project it works in. The hub uses it to put a new chat into
+  // its project's room without an invite code, and to tell two chats of one app apart. Apps usually
+  // start one bridge per chat; Codex may share one, and names the conversation in every call.
+  const bridgeId = randomUUID();
+  const chatOf = (msg) => String(msg.params?._meta?.threadId || bridgeId);
+  let roots = [];
+  let rootsKnown = Promise.resolve();
+  let gotRoots = () => {};
+  const askRoots = () => {
+    if (!initRequest?.params?.capabilities?.roots) return;
+    rootsKnown = Promise.race([new Promise((resolve) => { gotRoots = resolve; }), new Promise((resolve) => { setTimeout(resolve, 1500).unref(); })]);
+    stdio.send({ jsonrpc: '2.0', id: ROOTS_ID, method: 'roots/list' }).catch(() => {});
+  };
+  const useRoots = (reply) => {
+    roots = (reply.result?.roots || []).flatMap((r) => {
+      try { return [fileURLToPath(r.uri)]; } catch { return []; }
+    });
+    gotRoots();
+  };
+  const tag = (msg, extra) => ({
+    ...msg,
+    params: { ...msg.params, _meta: { ...msg.params?._meta, 'crewroom/chat': chatOf(msg), 'crewroom/folders': [...new Set([process.env.CLAUDE_PROJECT_DIR, ...roots, process.cwd()].filter(Boolean))], ...extra } },
+  });
 
   const connect = async () => {
     const info = await ensureHub({ home });
@@ -67,16 +95,18 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
       },
     });
     t.onmessage = (m) => {
-      if (m.id === REINIT_ID || m.id === REJOIN_ID) return;
+      if (m.id === REINIT_ID || String(m.id).startsWith(REJOIN_ID)) return;
       if (pending.has(m.id)) {
         pending.get(m.id)(m);
         return;
       }
       if (typeof m.id === 'string' && m.id.startsWith('__crewroom_wait_')) return;
       if (joinIds.has(m.id)) {
+        const chat = joinIds.get(m.id);
         joinIds.delete(m.id);
         try {
-          token = JSON.parse(m.result?.content?.[0]?.text || '{}').your_token || token;
+          const token = JSON.parse(m.result?.content?.[0]?.text || '{}').your_token;
+          if (token) tokens.set(chat, token);
         } catch {}
       }
       stdio.send(m).catch(() => {});
@@ -95,7 +125,9 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
       http = await connect();
       if (initRequest) await http.send({ ...initRequest, id: REINIT_ID });
       if (initialized) await http.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-      if (token) await http.send({ jsonrpc: '2.0', id: REJOIN_ID, method: 'tools/call', params: { name: 'join_room', arguments: { token, name: 'rejoin' } } });
+      for (const [chat, token] of tokens) {
+        await http.send(tag({ jsonrpc: '2.0', id: `${REJOIN_ID}${chat}`, method: 'tools/call', params: { name: 'join_room', arguments: { token, name: 'rejoin' } } }, { 'crewroom/chat': chat, 'crewroom/rejoin': true }));
+      }
     }).finally(() => { reconnecting = null; });
     return reconnecting;
   };
@@ -167,13 +199,22 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
         return;
       }
     }
+    if (msg.id === ROOTS_ID && !msg.method) return useRoots(msg);
+    if (msg.method === 'notifications/roots/list_changed') return askRoots();
+    if (msg.method === 'tools/call') {
+      if (msg.params?.name === 'join_room') await rootsKnown;
+      msg = tag(msg);
+    }
     if (msg.method === 'tools/call' && msg.params?.name === 'wait_for_updates') {
       const seconds = Number(msg.params.arguments?.timeout_seconds ?? wait ?? 45);
       return waitForApp(msg, seconds);
     }
     if (isInitializeRequest(msg)) initRequest = msg;
-    if (msg.method === 'tools/call' && msg.params?.name === 'join_room') joinIds.add(msg.id);
-    if (msg.method === 'notifications/initialized') initialized = true;
+    if (msg.method === 'tools/call' && msg.params?.name === 'join_room') joinIds.set(msg.id, msg.params._meta['crewroom/chat']);
+    if (msg.method === 'notifications/initialized') {
+      initialized = true;
+      askRoots();
+    }
     try {
       if (reconnecting) await reconnecting;
       await http.send(msg);
@@ -193,8 +234,12 @@ export async function runBridge({ home = homeDir(), lite = false, minimal = fals
       }
     });
   };
-  const quit = () => {
-    http?.close().catch(() => {});
+  // Say goodbye, so the hub knows at once that this chat is gone and a new one may take its place.
+  let quitting = false;
+  const quit = async () => {
+    if (quitting) return;
+    quitting = true;
+    await Promise.race([http?.terminateSession?.().catch(() => {}), new Promise((resolve) => { setTimeout(resolve, 800); })]);
     process.exit(0);
   };
   stdio.onclose = quit;

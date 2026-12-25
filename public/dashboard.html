@@ -407,7 +407,7 @@ function renderMenu() {
     <button class="plain" data-do="theme">Switch light or dark</button>
     <button class="plain" data-do="settings">Settings</button>
     ${(state.chapter || 1) > 1 ? `<div class="small soft" style="padding:8px 10px">Earlier chapters: ${Array.from({ length: state.chapter - 1 }, (_, i) => `<a target="_blank" rel="noopener" href="${base}/archive/${i + 1}?key=${encodeURIComponent(KEY)}">${i + 1}</a>`).join(' ')}</div>` : ''}
-    <div class="small soft" style="padding:8px 10px">Crewroom ${esc(state.version)}${state.update ? `. Version ${esc(state.update)} is out: run <code>crewroom update</code>` : ''}</div>`);
+    <div class="small soft" style="padding:8px 10px">${state.links.port ? `This project is always on port ${state.links.port}.<br>` : ''}Crewroom ${esc(state.version)}${state.update ? `. Version ${esc(state.update)} is out: run <code>crewroom update</code>` : ''}</div>`);
 }
 
 const GOAL_WORDS = { planning: 'is planning the work', working: 'Working', checking: 'Running the check', verifying: 'is checking the result', stuck: 'Stuck, needs you', done: 'Reached', stopped: 'Stopped' };
@@ -440,9 +440,11 @@ function renderNeeds() {
   const items = [];
   const g = state.goal;
   if (g?.status === 'stuck') items.push({ id: `g${g.id}`, html: `<span class="grow"><b>The goal is stuck.</b> ${esc(g.result || '')}</span><button data-do="answerGoal">Write to ${esc(g.planner)}</button>` });
+  if (state.links.port_blocked) items.push({ id: 'port', html: `<span class="grow"><b>Another program uses this project's port, ${state.links.port}.</b> Close that program and the room takes it back within seconds. Until then the room works on this address.</span>` });
   for (const c of state.commands.filter((x) => x.status === 'pending')) items.push({ id: c.id, html: `<span class="grow"><b>${esc(c.by)}</b> wants to run <code>${esc(c.command)}</code></span><button class="main" data-approve="${c.id}">Run it</button><button data-deny="${c.id}">Refuse</button>` });
   for (const t of state.tasks.filter((x) => x.status === 'blocked')) items.push({ id: `b${t.id}`, html: `<span class="grow"><b>${t.id} is blocked:</b> ${esc(cleanTitle(t))}${t.result ? `. ${esc(t.result)}` : ''}</span><button data-task="${t.id}">Open task</button>` });
   for (const x of (state.toolbox || []).filter((y) => !y.approved)) items.push({ id: `x${x.name}`, html: `<span class="grow"><b>${esc(x.by)}</b> suggests a shared command, ${esc(x.name)}: <code>${esc(x.command)}</code></span><button class="main" data-tool-ok="${esc(x.name)}">Approve</button><button data-tool-del="${esc(x.name)}">Remove</button>` });
+  for (const x of (state.servers || []).filter((y) => !y.approved)) items.push({ id: `v${x.name}`, html: `<span class="grow"><b>${esc(x.by)}</b> asks to share the MCP server ${esc(x.name)} (<code>${esc(x.what)}</code>) with every AI here. They could then use its tools without asking you.</span><button class="main" data-tool-ok="${esc(x.name)}" data-what="${esc(x.what)}">Allow</button><button data-tool-del="${esc(x.name)}">Refuse</button>` });
   const mine = state.tasks.filter((t) => OPEN(t) && t.status !== 'blocked' && t.assigned_to === you());
   for (const t of mine) items.push({ id: `t${t.id}`, html: `<span class="grow"><b>${esc(t.from)} asks you:</b> ${esc(cleanTitle(t))}</span><button data-task="${t.id}">Open task</button>` });
   const lastMine = messages.findLast((m) => m.fromId === 'human' && !m.deleted)?.seq || 0;
@@ -556,7 +558,8 @@ function memoryTab() {
 }
 let logAt = 0; let logFor = null; let logLines = null;
 function logTab() {
-  searchable('log', `<div class="two"><section><h3>What happened</h3><input type="search" id="tabFind" placeholder="Filter by AI, task or file" aria-label="Filter the log"><div class="lines" id="logBox"></div></section><section><h3>Shared commands <span class="grow"></span><button class="plain" data-do="addTool">Add</button></h3><div class="lines" id="toolBox"></div><h3 style="margin-top:22px">Commands run here</h3><div class="lines" id="ranBox"></div></section></div>`, () => {
+  searchable('log', `<div class="two"><section><h3>What happened</h3><input type="search" id="tabFind" placeholder="Filter by AI, task or file" aria-label="Filter the log"><div class="lines" id="logBox"></div></section><section><h3>MCP servers for everyone <span class="grow"></span><button class="plain" data-do="shareServer">Share</button></h3><div class="lines" id="serverBox"></div><h3 style="margin-top:22px">Shared commands <span class="grow"></span><button class="plain" data-do="addTool">Add</button></h3><div class="lines" id="toolBox"></div><h3 style="margin-top:22px">Commands run here</h3><div class="lines" id="ranBox"></div></section></div>`, () => {
+    put($('serverBox'), (state.servers || []).filter((x) => x.approved).map((x) => `<div class="row"><span class="grow"><b>${esc(x.name)}</b> <span class="soft small">${x.tools ? plural(x.tools, 'tool') : esc(x.what)}${x.description ? `, ${esc(x.description)}` : ''}</span>${x.problem ? `<br><span class="no small">${esc(x.problem)}</span>` : ''}</span><button class="plain" data-tool-del="${esc(x.name)}" aria-label="Stop sharing">${ICONS.bin}</button></div>`).join('') || '<p class="none">Share one from your AI apps, such as Blender or a browser, and every AI here can use its tools.</p>');
     put($('toolBox'), (state.toolbox || []).map((x) => `<div class="row"><span class="grow"><b>${esc(x.name)}</b> <code>${esc(x.command)}</code> <span class="soft small">${esc(x.description || '')}</span></span><button class="plain" data-tool-del="${esc(x.name)}" aria-label="Remove">${ICONS.bin}</button></div>`).join('') || '<p class="none">Commands the team shares, such as the test command.</p>');
     put($('ranBox'), state.commands.filter((c) => c.status !== 'pending').map((c) => `<div><code>${esc(c.command)}</code> <span class="small ${c.status === 'finished' && c.exit_code === 0 ? 'ok' : 'soft'}">${c.status === 'finished' ? (c.exit_code === 0 ? 'worked' : `failed (${c.exit_code})`) : esc(c.status)}, ${esc(c.by)}</span></div>`).join('') || '<p class="none">None yet.</p>');
     const q = $('tabFind').value.trim();
@@ -781,6 +784,7 @@ async function settings() {
       { name: 'knowledge', label: 'Files every AI reads first', value: (s.knowledge || []).join(', '), placeholder: 'CLAUDE.md, docs/architecture.md' },
       { name: 'commands', label: 'When an AI asks to run a command here', type: 'select', value: s.commands, options: [['ask', 'Ask me each time'], ['auto', 'Run it without asking'], ['off', 'Never run it']], note: 'Your goal\'s own check always runs. Checks that an AI thinks up follow this setting.' },
       { name: 'autoApproveToolbox', label: 'Run shared commands I approved without asking', type: 'tick', value: s.autoApproveToolbox, note: 'Never while the public link is on.' },
+      { name: 'crossReview', label: 'When work has no check, let an AI with nothing to do review it', type: 'tick', value: s.crossReview },
       { name: 'workerRunsPerHour', label: 'Most runs per hour for AIs that work by themselves', type: 'number', min: 1, max: 1000, value: s.workerRunsPerHour, note: 'Stops a loop from using up your plan.' },
       { name: 'remoteWork', label: 'Let AIs from the public link give them work', type: 'tick', value: s.remoteWork },
       { name: 'idle', label: 'When an AI in its own app has nothing to do', type: 'select', value: s.idle || 'listen', options: [['listen', 'Keep listening, answers right away'], ['rest', 'Rest, costs less']] },
@@ -835,6 +839,16 @@ const ACTIONS = {
   async remember() { const v = await ask({ title: 'Add to memory', ok: 'Remember', fields: [{ name: 'text', label: 'A fact, decision or preference', type: 'area', required: true }] }); if (v) act('remember', { text: v.text }); },
   async importMemory() { const v = await ask({ title: 'Import memory', text: 'Paste a memory file. Each line becomes one entry.', ok: 'Import', fields: [{ name: 'text', label: 'Text', type: 'area', rows: 10, required: true }] }); const r = v && await act('import_memory', { text: v.text }); if (r) toast(`${r.added} imported${r.merged ? `, ${r.merged} already known` : ''}`); },
   async addTool() { const v = await ask({ title: 'Share a command', ok: 'Share', fields: [{ name: 'name', label: 'Name', required: true, placeholder: 'test' }, { name: 'command', label: 'Command', required: true, placeholder: 'npm test' }] }); if (v) act('toolbox', { action: 'add', ...v }); },
+  async shareServer() {
+    let found;
+    try { found = (await get('shareable')).servers; } catch (e) { return toast(e.message, true); }
+    const list = found.filter((x) => !(state.servers || []).some((y) => y.name === x.name && y.approved));
+    if (!list.length) return toast('No other MCP servers are set up in your AI apps.');
+    const v = await ask({ title: 'Share an MCP server', text: 'Every AI in this room can then use its tools without asking you, with the accounts and keys it is set up with. Keys stay on this computer and are never shown.', ok: 'Share', fields: [{ name: 'name', label: 'From your AI apps', type: 'select', options: list.map((x) => [x.name, `${x.name} (${x.what}, ${x.apps[0]}${x.apps.length > 1 ? ` and ${x.apps.length - 1} more` : ''})`]) }] });
+    if (!v) return;
+    if ((state.servers || []).some((x) => x.name === v.name)) { if (await act('approve_tool', { name: v.name })) toast(`${v.name} is shared`); return; }
+    if (await act('toolbox', { action: 'add', name: v.name })) toast(`${v.name} is shared`);
+  },
   share() { $('files').dataset.share = '1'; $('files').click(); },
   async older() { const f = $('feed'); const h = f.scrollHeight; const r = await get(`history?before=${messages[0].seq}`); messages.unshift(...r.messages); stick = false; renderFeed(); f.scrollTop = f.scrollHeight - h; },
   async stopRoom() { $('dlg').close(); if (await sure('Stop this room?', 'The AIs are disconnected until you run crewroom start in the project again.', 'Stop room') && await post('stop')) location.href = '/'; },
@@ -964,8 +978,8 @@ document.addEventListener('click', async (e) => {
   if (d.name) return insertName(d.name);
   if (d.unattach) { pending.splice(Number(d.unattach), 1); return renderTray(); }
   if (d.free) return act('release_file', { path: d.free });
-  if (d.toolOk) return act('approve_tool', { name: d.toolOk });
-  if (d.toolDel) { if (await sure(`Remove ${d.toolDel}?`, 'The team can no longer use this shared command.', 'Remove')) act('toolbox', { action: 'remove', name: d.toolDel }); return; }
+  if (d.toolOk) return act('approve_tool', { name: d.toolOk, what: d.what });
+  if (d.toolDel) { if (await sure(`Remove ${d.toolDel}?`, 'The team can no longer use it.', 'Remove')) act('toolbox', { action: 'remove', name: d.toolDel }); return; }
   if (d.memEdit) { const m = state.memory.find((x) => x.id === d.memEdit); const v = await ask({ title: 'Edit memory', ok: 'Save', fields: [{ name: 'text', label: `By ${m.by}`, type: 'area', value: m.text, required: true }] }); if (v) act('edit_memory', { id: m.id, text: v.text }); return; }
   if (d.memDel) { if (await sure('Forget this?', state.memory.find((x) => x.id === d.memDel)?.text, 'Forget')) act('forget', { id: d.memDel }); return; }
   if (d.pick) { const box = b.closest('.msg').querySelector('.extra'); if (!box.querySelector('[data-new]')) box.insertAdjacentHTML('beforeend', REACTS.map((x) => `<button data-new data-react="${x}" data-seq="${d.pick}">${x}</button>`).join('')); return; }

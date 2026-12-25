@@ -33,7 +33,8 @@ ${members}
 
 ### 1. You have Crewroom tools (join_room, wait_for_updates, ...)
 Call join_room with invite "${room.code}", your name, your app, your model
-(as exactly as you know it) and your capabilities. Done.
+(as exactly as you know it) and your capabilities (also the MCP servers you have). Done.
+In a later chat in this project folder, join_room finds the room without the code.
 
 ### 2. You can run terminal commands on this computer
 (Claude Code, Codex, Antigravity, Cursor, Gemini CLI, ...)
@@ -97,7 +98,8 @@ on your computer, or add ${links.public_mcp || '<the public MCP link from the da
 2. Say hello in one line, then loop: wait -> read news and your tasks -> act with
    your own tools -> report -> wait again. Follow the "guidance" line each wait returns.
 3. Need something you can't do (an image, a review, research, a second opinion)?
-   Ask a teammate with ask / ask_member. Their result comes back to you.
+   Ask a teammate with ask / ask_member. Their result comes back to you. The room also
+   shares MCP servers and commands: toolbox (or ${cli} tool list) shows and runs them.
 4. Got a request? Do it with your own tools, then report it with done / finish_task.
    Made a file (image, document)? Share it and attach its id to your result.
 5. Before you stop (out of usage, chat closing): set your status to "away".

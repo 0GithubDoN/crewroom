@@ -96,6 +96,8 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom review --as Claude T3 approve|changes [--rating 4] ["note"]   crewroom diff --as Claude T3
   crewroom log --as Claude [Codex | T3 | src/app.js]   the team ledger: who did what
   crewroom tool --as Codex add lint npm run lint [--desc "..."] | run lint | list | remove lint
+  crewroom tool --as Codex list blender               a shared MCP server: its tools; "list blender.<word>" searches
+  crewroom tool --as Codex run blender.add_cube size=2 name="Red cube"     use one (or its arguments as JSON)
   crewroom rank --as Claude --name Codex senior|mid|junior|trainee|auto   (lead)
   crewroom import-memory --as Claude --file notes.md  share a memory file with the room (bullets -> memories)
   crewroom knowledge --as Claude CLAUDE.md docs/x.md  (lead) files every AI reads first
@@ -108,7 +110,7 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
 ADVANCED
   crewroom hub [--port 7777] [--host 127.0.0.1] [--public-url URL]   run the hub in the foreground
   crewroom mcp [--lite|--minimal] [--wait 600]   stdio MCP server (what apps launch; set up by "connect").
-                                --lite: no file tools (for apps with their own); --minimal: 6 core
+                                --lite: no file tools (for apps with their own); --minimal: 7 core
                                 tools for small models (fewer mistakes); --wait: default
                                 wait in seconds (long waits are split for the hub; fewer checks)
   crewroom statusline           Claude Code status line: shows model/context/limits and sends them
@@ -155,6 +157,20 @@ async function roomConnection(flags) {
   const hub = await ensureHub();
   const links = await runningRoomLinks(hub, root);
   return { base: `http://127.0.0.1:${hub.port}/r/${links.code}`, code: links.code, root, hub, links };
+}
+
+/** Arguments for a shared MCP tool: '{"size": 2}' or size=2 name="Red cube" (easier to quote). */
+function toolArgs(words) {
+  if (!words.length) return undefined;
+  if (words[0].startsWith('{')) {
+    try { return JSON.parse(words.join(' ')); } catch { die('The arguments are not valid JSON. You can also write them as name=value.'); }
+  }
+  return Object.fromEntries(words.map((w) => {
+    const at = w.indexOf('=');
+    if (at < 1) die(`"${w}" is not name=value.`);
+    const value = w.slice(at + 1);
+    try { return [w.slice(0, at), JSON.parse(value)]; } catch { return [w.slice(0, at), value]; }
+  }));
 }
 
 const identityFile = (code, name) => identityPath(homeDir(), code, name);
@@ -439,7 +455,8 @@ async function cmdDoctor() {
   for (const c of await detectClis({ fresh: true })) if (!c.custom && c.problem !== 'not installed') ok(c.ok, `can work by itself: ${c.label}${c.ok ? ` (${c.version})` : ` ${c.problem}. Install: ${c.install}`}`);
   if (hub) {
     const { rooms } = await hubApi(hub, 'rooms', null, 'GET');
-    ok(true, `${rooms.length} open room(s)${rooms.length ? `: ${rooms.map((r) => `${r.name} (${r.code})`).join(', ')}` : ''}`);
+    ok(true, `${rooms.length} open room(s)`);
+    for (const r of rooms) ok(!r.port_blocked, `  ${r.name} (${r.code}), ${r.port_blocked ? `its own port ${r.port} is used by another program: close that program (until then the room answers on ${hub.port})` : `always on port ${r.port}`}`);
   }
   const root = findProjectRoot();
   console.log(root ? `  this folder belongs to the room in ${root}` : '  no room in this folder (run "crewroom start" here)');
@@ -821,7 +838,7 @@ async function main() {
       return flags.json ? out(r) : console.log(r.entries.join('\n') || r.note);
     }
     case 'tool':
-      return out(await call('toolbox', { action: pos[0] || 'list', name: pos[1], command: pos.slice(2).join(' ') || undefined, description: flags.desc, wait_seconds: flags.wait ? Number(flags.wait) : undefined }));
+      return out(await call('toolbox', { action: pos[0] || 'list', name: pos[1], ...(pos[0] === 'run' ? { args: toolArgs(pos.slice(2)) } : { command: pos.slice(2).join(' ') || undefined }), description: flags.desc, wait_seconds: flags.wait ? Number(flags.wait) : undefined }));
     case 'rank':
       return out(await call('set_rank', { name: flags.name || pos[0], rank: flags.name ? pos[0] : pos[1] }));
     case 'react':

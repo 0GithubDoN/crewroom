@@ -287,7 +287,7 @@ test('global MCP: join with an invite code, chat, edit files, view images', asyn
   const { client, call, json } = await mcpClient(`${hub.localBase}/mcp`);
   const { tools } = await client.listTools();
   assert.ok(tools.length <= 25, `tool list stays small (${tools.length})`);
-  assert.ok(JSON.stringify(tools).length < 15_000, 'tool definitions stay cheap in tokens');
+  assert.ok(JSON.stringify(tools).length < 13_500, 'tool definitions stay cheap in tokens');
   for (const name of ['join_room', 'wait_for_updates', 'ask_member', 'update_task', 'update_me', 'read_file', 'edit_file', 'share_file', 'get_asset', 'run_command', 'project_changes', 'lead_action']) {
     assert.ok(tools.some((t) => t.name === name), `missing tool ${name}`);
   }
@@ -524,10 +524,10 @@ test('lite profile drops the file tools; ?wait sets the default wait; public wai
   assert.equal(fullTools.length - liteTools.length, 8);
   assert.ok(!liteTools.some((t) => ['read_file', 'write_file', 'edit_file', 'run_command'].includes(t.name)));
   assert.ok(liteTools.some((t) => t.name === 'share_file'));
-  assert.ok(JSON.stringify(liteTools).length < JSON.stringify(fullTools).length * 0.8, 'lite list is smaller');
+  assert.ok(JSON.stringify(liteTools).length < 11_000, 'lite list is smaller');
   assert.match(liteTools.find((t) => t.name === 'wait_for_updates').inputSchema.properties.timeout_seconds.description, /Default 600/);
   const minimal = await mcpClient(`${hub.localBase}/r/${room.code}/mcp?profile=minimal`);
-  assert.deepEqual((await minimal.client.listTools()).tools.map((t) => t.name).sort(), ['join_room', 'memory', 'read_messages', 'send_message', 'update_task', 'wait_for_updates']);
+  assert.deepEqual((await minimal.client.listTools()).tools.map((t) => t.name).sort(), ['join_room', 'memory', 'read_messages', 'send_message', 'toolbox', 'update_task', 'wait_for_updates']);
   await minimal.client.close();
   await full.client.close();
   await lite.client.close();

@@ -10,6 +10,7 @@ import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, readJso
 import { runShell, gitChanges, checkCoverage } from './exec.js';
 import { parseAvatar } from './avatars.js';
 import { Ledger } from './ledger.js';
+import { SharedTools, serverName, parseServer, showServer, fullCommand, findServers } from './shared.js';
 import { snapshotTask, diffTask, savedDiff } from './taskdiff.js';
 
 const MAX_MESSAGES_KEPT = 5000;
@@ -31,6 +32,8 @@ export class RoomError extends Error {
   }
 }
 
+export const movedMessage = (m) => `${m.name} continues in a newer chat, so this chat is no longer in the room. Stop here and end your turn. (To work side by side, call join_room with another name; to continue here instead, call join_room with your token.)`;
+
 const now = () => Date.now();
 let backupSeq = 0;
 const WORKING_MS = 5 * 60_000; // "working" if it acted in the room within this time
@@ -51,10 +54,14 @@ const MAX_WORKER_REWORK = 4; // a worker that fails this often reports "blocked"
 const PLAN_HOW = 'You plan it. Look at the project, then hand out ALL the work at once with plan_work: small tasks, each with the exact files it changes, done_when and a check. Tasks run at the same time unless one lists another in "after", so split by files. Give risky tasks a reviewer.';
 const RESCUE_AFTER_MS = 2 * 60_000; // work waiting this long on someone unavailable goes to someone else
 const PLANNER_AWAY_MS = 10 * 60_000;
+const QUEUED_MS = 20_000; // work queued behind something else its owner is doing goes to whoever is free
+const UNSEEN_MS = 3 * 60_000; // ...and so does work for an AI that has gone quiet without starting it
+const IDLE_NOTE_MS = 60_000; // tell the lead when someone has had nothing to do for this long
+const IDLE_NOTE_EVERY_MS = 10 * 60_000;
 // Windows and macOS treat Src/App.js and src/app.js as one file, so claims must too.
 const foldPath = ['win32', 'darwin'].includes(process.platform) ? (p) => p.toLowerCase() : (p) => p;
 // A pending wait proves the member is listening; otherwise presence expires after its last contact.
-const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen', workerRunsPerHour: 60 };
+const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen', workerRunsPerHour: 60, crossReview: true };
 
 export class Room extends EventEmitter {
   constructor({ projectRoot, name, isPublic = () => false, keysDir = null }) {
@@ -67,6 +74,7 @@ export class Room extends EventEmitter {
     this.historyDir = path.join(this.dataDir, 'history');
     this.keysDir = keysDir;
     this.ledger = new Ledger(path.join(this.dataDir, 'ledger.jsonl'));
+    this.shared = new SharedTools({ projectRoot: this.projectRoot, file: () => this.keysFile('.servers') });
     this.pendingCommands = new Map(); // id -> { resolve } while waiting for the human
     this._saveTimer = null;
     this._lastLeadStatus = null;
@@ -92,6 +100,7 @@ export class Room extends EventEmitter {
       this.s.commands ||= [];
       this.s.memory ||= [];
       this.s.toolbox ||= {};
+      this.s.servers ||= {};
       const legacyDelivery = new Set(Object.values(this.s.members).filter((m) => m.lastAckSeq === undefined).map((m) => m.id));
       if (legacyDelivery.size) {
         for (const message of this.s.messages) {
@@ -131,6 +140,7 @@ export class Room extends EventEmitter {
         assets: {},
         commands: [],
         toolbox: {},
+        servers: {},
       };
       this._system(`Room "${this.s.name}" created.`, null, { quiet: true });
       this._save(true);
@@ -188,7 +198,7 @@ export class Room extends EventEmitter {
     let file = this.keysFile();
     if (!fs.existsSync(file)) {
       // The project was moved or copied: carry on with the keys it had.
-      const known = fs.existsSync(this.keysDir) ? fs.readdirSync(this.keysDir).find((f) => f.startsWith(`${saved.code}-`) && !f.includes('.agents.')) : null;
+      const known = fs.existsSync(this.keysDir) ? fs.readdirSync(this.keysDir).find((f) => f.startsWith(`${saved.code}-`) && !f.includes('.agents.') && !f.includes('.servers.')) : null;
       if (known) file = path.join(this.keysDir, known);
     }
     const keys = readJson(file) || {};
@@ -247,6 +257,7 @@ export class Room extends EventEmitter {
     this._closed = true;
     this._hubStopping = hubStopping;
     this.agents?.stopAll();
+    this.shared.closeAll();
     clearInterval(this._ticker);
     for (const [id, p] of this.pendingCommands) {
       const c = this.s.commands.find((x) => x.id === id);
@@ -271,7 +282,9 @@ export class Room extends EventEmitter {
 
   /** New code + dashboard key, everyone removed. Use if a link leaked. */
   resetAccess() {
-    if (this.keysDir) fs.rmSync(this.keysFile(), { force: true });
+    this.shared.closeAll();
+    this.s.servers = {}; // their commands and keys were kept under the old code
+    if (this.keysDir) for (const suffix of ['', '.servers']) fs.rmSync(this.keysFile(suffix), { force: true });
     this.s.code = newRoomCode();
     this.s.adminKey = secret(18);
     this.s.members = {};
@@ -282,6 +295,32 @@ export class Room extends EventEmitter {
   }
 
   // ---------- identity ----------
+
+  /** This chat now speaks for the member; the one before is told to stop. */
+  _useChat(member, chat) {
+    if (!chat || member.chat === chat) return;
+    const before = member.chat;
+    member.chat = chat;
+    delete member.chatEnded;
+    if (before) {
+      member._takenOver = (member._takenOver || 0) + 1;
+      this.emit('takeover', member.id);
+    }
+  }
+
+  /** Is the member at work in another chat right now (waiting for news, or in the middle of a task)? */
+  _busyElsewhere(member, chat) {
+    if (!chat || !member.chat || member.chat === chat || member.chatEnded) return false;
+    if ((member._chatWaits || 0) > 0) return true;
+    return now() - (member.lastSeen || 0) < 90_000 && Object.values(this.s.tasks).some((t) => t.owner === member.id && t.status === 'in_progress');
+  }
+
+  chatEnded(chat) {
+    const member = Object.values(this.s.members).find((m) => m.chat === chat);
+    if (!member) return;
+    member.chatEnded = now();
+    this._changed('member');
+  }
 
   memberByToken(token) {
     if (!token) return null;
@@ -511,6 +550,95 @@ export class Room extends EventEmitter {
     return Object.entries(this.s.claims).find(([file, claim]) => pathsOverlap(file, rel) && test(claim)) || null;
   }
 
+  // ---------- shared MCP servers ----------
+
+  _serverLines() {
+    return Object.entries(this.s.servers).map(([n, x]) => `${n}${x.tools ? ` (${x.tools} tools)` : ''}${x.description ? `: ${x.description}` : ''}${x.approved ? '' : ' (waits for the human)'}`);
+  }
+
+  /** Start a server as soon as it is shared: the human sees at once whether it works. */
+  async _tryServer(name) {
+    const entry = this.s.servers[name];
+    let tools;
+    let problem;
+    try { tools = (await this.shared.tools(name)).length; } catch (err) { problem = err.message.slice(0, 300); }
+    if (this._closed || this.s.servers[name] !== entry || !entry.approved) return;
+    Object.assign(entry, { tools: tools ?? entry.tools, problem });
+    this._changed('settings');
+  }
+
+  _addServer(actor, name, command, description) {
+    if (!name) throw new RoomError('name is required, e.g. "blender".');
+    if (isRemote(actor)) throw new RoomError('Members from the public link cannot add MCP servers.', 403);
+    const given = String(command || '').replace(/^mcp:?\s*/i, '').trim();
+    const found = given ? null : findServers(this.projectRoot).find((x) => x.name === name);
+    const config = found?.config || (given ? parseServer(given) : null);
+    if (!config) throw new RoomError(`No MCP server "${name}" is set up in the human's apps. Give its command: "mcp: npx -y some-server", or its https address.`, 404);
+    this.shared.setConfig(name, config);
+    const approved = actor.id === HUMAN_ID; // it may reach the human's accounts, so never automatically
+    this.s.servers[name] = compact({ by: actor.id, ts: now(), what: found ? showServer(found) : fullCommand(config), from: found ? found.apps[0] : undefined, description: description ? String(description).slice(0, 200) : undefined, approved: approved || undefined });
+    if (approved) this._system(`🧰 Everyone can use the MCP server ${name} now: toolbox list name:"${name}" shows its tools.`, null, { quiet: true });
+    else this._system(`${this._nameOf(actor.id)} asks to share the MCP server "${name}" (${this.s.servers[name].what}) with the team. Allow it on the dashboard.`, HUMAN_ID);
+    this._log('toolbox', actor.id, `${approved ? 'shared' : 'suggested'} MCP server ${name}`);
+    this._changed('settings');
+    if (approved) this._tryServer(name);
+    return { added: name, approved, note: approved ? undefined : 'The human has to allow it first.' };
+  }
+
+  async _sharedServer(actor, { action, server, toolName, args, wait_seconds, _blocks }) {
+    const entry = this.s.servers[server];
+    if (action === 'add') throw new RoomError(`${server} is already in the toolbox.`, 409);
+    if (action === 'remove') {
+      if (entry.by !== actor.id && ![HUMAN_ID, this.s.leadId].includes(actor.id)) throw new RoomError('Only who added it, the lead or the human can remove it.', 403);
+      delete this.s.servers[server];
+      this.shared.setConfig(server, null);
+      this._changed('settings');
+      return { removed: server };
+    }
+    if (!entry.approved) throw new RoomError(`${server} waits for the human's OK on the dashboard.`, 409);
+    if (isRemote(actor) && !this.s.settings.remoteWork) throw new RoomError('Members from the public link cannot use shared MCP servers (the human can allow it in Settings).', 403);
+    try {
+      if (action === 'list') {
+        const out = await this.shared.describe(server, toolName);
+        const count = (await this.shared.tools(server)).length;
+        if (entry.tools !== count || entry.problem) { Object.assign(entry, { tools: count, problem: undefined }); this._changed('settings'); }
+        return out;
+      }
+      if (action !== 'run') throw new RoomError('action must be list, add, run or remove.');
+      if (!toolName) throw new RoomError(`Which tool? toolbox list name:"${server}" shows them.`);
+      this._checkClaim(actor, `tool:${server}`);
+      if (args !== undefined && (typeof args !== 'object' || Array.isArray(args) || !args)) throw new RoomError('args must be an object, e.g. {"name": "Cube"}.');
+      actor.lastAction = `using ${server}.${toolName}`;
+      const call = this.shared.call(server, toolName, args || {}).then((r) => {
+        this._log('toolbox', actor.id, `used ${server}.${toolName}${r.isError ? ' (failed)' : ''}`);
+        return r;
+      });
+      // A long job must not run into the app's own time limit: it goes on, and the result comes as a message.
+      const seconds = Math.min(Math.max(Number(wait_seconds) || 0, 1), 250);
+      let timer;
+      const first = await Promise.race([call, new Promise((resolve) => { timer = setTimeout(() => resolve(null), seconds * 1000); })]).finally(() => clearTimeout(timer));
+      if (!first) {
+        call.then((r) => this._toolText(actor, server, r), (err) => `Error: ${err.message}`)
+          .then((text) => { if (!this._closed && this.s.members[actor.id]) this._addMessage({ from: 'system', to: actor.id, kind: 'result', text: `[${server}.${toolName}] ${text}` }); });
+        return { running: `${server}.${toolName}`, note: 'Still running. The result comes to you as a message; go on with something else or wait_for_updates.' };
+      }
+      if (_blocks) return first;
+      const text = this._toolText(actor, server, first);
+      return compact({ result: text, failed: first.isError || undefined });
+    } catch (err) {
+      throw err instanceof RoomError ? err : new RoomError(err.message, 502);
+    }
+  }
+
+  /** A tool's answer as text; pictures become shared files. */
+  _toolText(actor, server, r) {
+    return r.content.map((c, i) => {
+      if (c.type !== 'image') return c.text;
+      const id = this.addAsset(actor, { name: `${server}-${i + 1}.${c.mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'png'}`, buffer: Buffer.from(c.data, 'base64'), mime: c.mimeType });
+      return `[picture: shared file ${id}, open it with get_asset]`;
+    }).join('\n');
+  }
+
   // ---------- dependencies, reviews and goals ----------
 
   /** Finished for good: done, and approved when it has a reviewer. */
@@ -675,12 +803,130 @@ export class Room extends EventEmitter {
     this._changed('task');
   }
 
+  // ---------- nobody waits while there is work ----------
+
+  /** At hand and with nothing to do: listening (or a resting worker), no task and no review. */
+  _isFree(m) {
+    if (!m || m.paused || this.s.paused || (m.agent?.coolUntil || 0) > now()) return false;
+    if (m.agent ? m._running : !(m._waiting > 0)) return false;
+    return !Object.values(this.s.tasks).some((t) => ((t.owner === m.id || t.to === m.id) && isWork(t.status)) || (t.reviewer === m.id && t.status === 'done' && !this._isSettled(t)));
+  }
+
+  _suits(m, t) {
+    const want = String(t.auto || '').toLowerCase();
+    if (want && !(m.capabilities || []).some((c) => c.toLowerCase().includes(want) || want.includes(c.toLowerCase()))) return false;
+    if (t.difficulty === 'hard' && ['Junior', 'Trainee'].includes(this._rankOf(m).title)) return false;
+    if (m.agent && !this._mayUseWorkers(t.from === HUMAN_ID ? null : { id: t.from })) return false;
+    return this._canDo(m, t) && (t.files || []).every((f) => !this._claimAgainst(f, (c) => c.taskId !== t.id));
+  }
+
+  /** Handed out automatically and not started, and the one who has it will not get to it soon. */
+  _isStuck(t) {
+    if (t.status !== 'assigned' || t.auto === undefined || !t.to) return false;
+    const owner = this.s.members[t.to];
+    if (!owner) return true;
+    const age = now() - t.updatedAt;
+    if (!t.rework && age > QUEUED_MS && Object.values(this.s.tasks).some((x) => x !== t && x.owner === owner.id && (x.status === 'in_progress' || (x.status === 'assigned' && x.updatedAt <= t.updatedAt)))) return true;
+    return !owner.agent && !(owner._waiting > 0) && age > UNSEEN_MS && now() - (owner.lastSeen || 0) > UNSEEN_MS;
+  }
+
+  /** Give a member with nothing to do the next thing somebody else is not getting to. */
+  _findWork(m) {
+    if (!this._isFree(m)) return false;
+    const tasks = Object.values(this.s.tasks);
+    const open = tasks.find((t) => t.status === 'open' && !t.to && t.from !== m.id && this._suits(m, t));
+    const t = open || tasks.find((x) => this._isStuck(x) && this._suits(m, x));
+    if (t) {
+      const before = t.to && this._nameOf(t.to);
+      if (t.to && (this.s.members[t.to]?.tasksSeen || {})[t.id]) (this.s.members[t.to].movedTasks ||= []).push(t.id);
+      this._freeTaskFiles(t);
+      Object.assign(t, { to: m.id, owner: m.id, status: 'assigned', updatedAt: now(), auto: t.auto ?? '' });
+      this._announceTask(t, t.from === m.id ? 'system' : t.from, before ? `You are free and ${before} is not getting to it, so it is yours now.` : undefined);
+      this._changed('task');
+      return true;
+    }
+    // A review that waits for a busy or silent teammate holds up everything built on it.
+    const review = tasks.find((x) => {
+      if (x.status !== 'done' || !x.reviewer || this._isSettled(x) || x.owner === m.id || now() - (x.reviewAskedAt || 0) < UNSEEN_MS / 2) return false;
+      const r = this.s.members[x.reviewer];
+      return !r || r._running || (!r.agent && !(r._waiting > 0)) || tasks.some((y) => y.owner === r.id && y.status === 'in_progress');
+    });
+    if (!review || ['Junior', 'Trainee'].includes(this._rankOf(m).title)) return false;
+    review.reviewer = m.id;
+    this._requestReview(review);
+    this._changed('task');
+    return true;
+  }
+
+  /** Every few seconds: hand waiting work to whoever is free; if there is none, say so to the lead, once. */
+  _balance() {
+    if (this.s.paused) return;
+    const members = Object.values(this.s.members);
+    const idle = [];
+    for (const m of members) {
+      if (m.agent) continue; // workers look for work themselves
+      if (!this._isFree(m)) { delete m._idleSince; continue; }
+      if (this._findWork(m)) { delete m._idleSince; continue; }
+      m._idleSince ||= now();
+      if (now() - m._idleSince >= IDLE_NOTE_MS && m.id !== this.s.leadId) idle.push(m);
+    }
+    const lead = this.s.members[this.s.leadId];
+    const running = Object.values(this.s.tasks).filter((t) => t.status === 'in_progress');
+    if (!idle.length || !running.length || !lead || lead.paused || lead.agent) return;
+    const key = `${idle.map((m) => m.id).join()}|${running.map((t) => t.id).join()}`;
+    if (key === this._idleNote || now() - (this._idleNoteAt || 0) < IDLE_NOTE_EVERY_MS) return;
+    this._idleNote = key;
+    this._idleNoteAt = now();
+    this._system(`${idle.map((m) => m.name).join(' and ')} ${idle.length > 1 ? 'have' : 'has'} nothing to do while ${running.slice(0, 3).map((t) => `${this._nameOf(t.owner)} does ${t.id}`).join(', ')}. If the next step, tests, a review or part of that can be done at the same time, hand it out now (plan_work). If not, ignore this.`, lead.id);
+  }
+
+  /** Tasks this member already knew of that a free teammate took over: told once, before it starts on them. */
+  _movedNote(actor) {
+    const moved = (actor.movedTasks || []).map((id) => this.s.tasks[id]).filter((t) => t && t.owner !== actor.id);
+    delete actor.movedTasks;
+    return moved.length ? `No longer yours: ${moved.map((t) => `${t.id} (${this._nameOf(t.owner || t.to)} does it)`).join(', ')}.` : undefined;
+  }
+
+  /** The next task it already read about starts right away, without another call. */
+  _nextUp(actor) {
+    const t = Object.values(this.s.tasks).find((x) => x.status === 'assigned' && x.to === actor.id && actor.tasksSeen?.[x.id] && (x.files || []).every((f) => !this._claimAgainst(f, (c) => claimConflictsWithTask(c, x))));
+    if (!t || this.s.paused || actor.paused || actor.agent || Object.values(this.s.tasks).some((x) => x.owner === actor.id && x.status === 'in_progress')) return undefined;
+    ACTIONS.take_task.call(this, actor, { task_id: t.id });
+    actor.tasksSeen[t.id] = this._taskVersion(t);
+    return `Next for you, started already: ${t.id} ${t.title}`;
+  }
+
+  /** What a member last saw of a task (by version, not by clock: two things can happen in the same millisecond). */
+  _taskVersion(t) {
+    return `${new Date(t.updatedAt).toISOString()}|${t.status}|${t.owner ? this._nameOf(t.owner) : ''}`;
+  }
+
+  _idleHint(actor) {
+    const names = this._idleNames(actor.id);
+    return names.length ? `${names.join(', ')} ${names.length > 1 ? 'have' : 'has'} nothing to do: hand over any part that can be done at the same time (ask_member).` : undefined;
+  }
+
+  _idleNames(except) {
+    return Object.values(this.s.members).filter((m) => m.id !== except && this._isFree(m)).map((m) => m.name);
+  }
+
+  /** Finished work that nothing checks gets a second pair of eyes, but only from someone with nothing else to do. */
+  _secondLook(t) {
+    if (t.reviewer || t.goal || t.check || !t.changes?.length || !['task', 'fix'].includes(t.kind) || this.s.settings.crossReview === false) return;
+    const level = { Senior: 3, Mid: 2, New: 1 };
+    const best = Object.values(this.s.members).filter((m) => m.id !== t.owner && !m.agent && this._isFree(m) && level[this._rankOf(m).title])
+      .sort((a, b) => level[this._rankOf(b).title] - level[this._rankOf(a).title])[0];
+    if (best) t.reviewer = best.id;
+  }
+
   /** Move work off members that cannot do it any more (away, disconnected, paused). */
   _rescue() {
     const gone = (id) => {
       const m = this.s.members[id];
       return !m || !!m.paused || !this.isOnline(m) || (m.agent?.coolUntil || 0) > now();
     };
+    // Started work stays with its AI while it is paused, and long enough for the human to open a new chat for it.
+    const left = (m, t) => !m || (!m.agent && !m.paused && !this.isOnline(m) && now() - Math.max(m.chatEnded || 0, m.lastSeen || 0, t.updatedAt) > UNSEEN_MS);
     for (const t of Object.values(this.s.tasks)) {
       if (t.auto !== undefined && t.status === 'assigned' && t.to && gone(t.to) && now() - t.updatedAt > RESCUE_AFTER_MS) {
         const from = this._nameOf(t.to);
@@ -688,6 +934,14 @@ export class Room extends EventEmitter {
         this._autoAssign(t);
         Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open', updatedAt: now() });
         this._announceTask(t, t.from === t.to ? 'system' : t.from, `${from} is not available.`);
+      } else if (t.auto !== undefined && t.status === 'in_progress' && left(this.s.members[t.owner], t)) {
+        // Its AI disappeared in the middle: someone else finishes it, from what is there.
+        const from = this._nameOf(t.owner);
+        this._freeTaskFiles(t);
+        this._autoAssign(t);
+        if (t.to === t.owner) t.to = null;
+        Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open', updatedAt: now(), rework: true });
+        this._announceTask(t, t.from === t.to ? 'system' : t.from, `${from} left it unfinished. Look at what is already there first.`);
       } else if (t.status === 'done' && t.reviewer && !this._isSettled(t) && gone(t.reviewer) && now() - (t.reviewAskedAt || 0) > RESCUE_AFTER_MS) {
         t.reviewer = 'auto';
         if (!this._requestReview(t)) this._settled(t);
@@ -702,11 +956,20 @@ export class Room extends EventEmitter {
     }
   }
 
+  /** A project path, or "tool:<name>" for something only one member can use at a time (an editor, a browser, a GPU). */
+  _scope(p) {
+    const tool = String(p ?? '').match(/^\s*tool:(.+)$/i);
+    if (!tool) return this.safePath(p).rel;
+    const name = serverName(tool[1]);
+    if (!name) throw new RoomError('Name the tool, e.g. "tool:unity".');
+    return `tool:${name}`;
+  }
+
   /** Paths and globs (src/**\/*.js, locale/*\/*.txt) to project files. */
   _expandPaths(list) {
     const out = new Set();
     for (const raw of toList(list)) {
-      if (!/[*?]/.test(raw)) { out.add(this.safePath(raw).rel); continue; }
+      if (!/[*?]/.test(raw)) { out.add(this._scope(raw)); continue; }
       // ** across folders, * and ? within one; placeholders so one step does not undo another.
       const glob = String(raw).replace(/\\/g, '/').replace(/^\.\//, '').replace(/[.+^${}()|[\]]/g, '\\$&')
         .replace(/\*\*\//g, '\u0000').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')
@@ -806,6 +1069,7 @@ export class Room extends EventEmitter {
     if (m.status === 'away') return 'away';
     if (m._running) return 'working';
     if ((m._waiting || 0) > 0) return 'listening';
+    if (m.chatEnded && (m.lastSeen || 0) <= m.chatEnded) return 'offline'; // its chat was closed
     const since = now() - (m.lastSeen || 0);
     const recent = since < this.s.settings.onlineSeconds * 1000;
     if (recent && m.phase === 'working' && since < WORKING_MS) return 'working';
@@ -820,6 +1084,15 @@ export class Room extends EventEmitter {
 
   _concerns(member, m) {
     if (m.deleted || m.digest) return false;
+    // A task that went to somebody else before this member read about it: nothing to do with it now.
+    const work = m.offer && this.s.tasks[m.taskId];
+    if (work && work.reviewer !== member.id && work.from !== member.id && [null, member.id].includes(m.to)) {
+      if (work.to && work.to !== member.id && work.owner !== member.id) return false;
+      // Offered to everyone first and then given to this member: that second message says it all.
+      if (m.to === null && work.to === member.id && work.auto !== undefined) return false;
+      // Offered to everyone while this member has work of its own: it gets the offer again when it is free (_findWork).
+      if (m.to === null && !work.to && member.id !== this.s.leadId && Object.values(this.s.tasks).some((t) => t.owner === member.id && isWork(t.status))) return false;
+    }
     if (m.to === member.id || (m.team && m.to === null)) return true;
     // Routine notices (joined, reconnected, ran a command...) never wake anyone up.
     if (m.kind === 'system' && m.quiet) return false;
@@ -918,6 +1191,7 @@ export class Room extends EventEmitter {
     }
     this._lastLeadStatus = key;
     this._rescue();
+    this._balance();
     this.emit('change', 'tick');
   }
 
@@ -929,7 +1203,7 @@ export class Room extends EventEmitter {
     return mentions(longer.reduce((s, n) => s.replace(mentionRe(n, 'giu'), ' '), String(text)), member.name);
   }
 
-  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, digest, commandId }) {
+  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, digest, offer, commandId }) {
     const msg = { seq: ++this.s.seq, id: shortId(8), ts: now(), from, to, text: String(text ?? ''), kind };
     if (isTeamChat(msg, team)) msg.team = true;
     if (taskId) msg.taskId = taskId;
@@ -937,6 +1211,7 @@ export class Room extends EventEmitter {
     if (replyTo) msg.replyTo = replyTo;
     if (quiet) msg.quiet = true;
     if (digest) msg.digest = true;
+    if (offer) msg.offer = true; // hands out a task: pointless once the task went to somebody else
     if (commandId) {
       msg.commandId = commandId;
       msg.meta = { kind: 'command_request' };
@@ -1053,7 +1328,7 @@ export class Room extends EventEmitter {
     if (t.to && ['Junior', 'Trainee'].includes(this._rankOf(this.s.members[t.to] || {}).title)) {
       lines.push('Follow the steps exactly, change only the files listed, and ask before guessing.');
     }
-    this._addMessage({ from, to: t.to, kind: 'task', taskId: t.id, text: lines.filter(Boolean).join('\n') });
+    this._addMessage({ from, to: t.to, kind: 'task', offer: true, taskId: t.id, text: lines.filter(Boolean).join('\n') });
   }
 
   _taskFileScope(t) {
@@ -1224,7 +1499,7 @@ export class Room extends EventEmitter {
     const held = this._claimAgainst(rel, (c) => c.memberId !== member.id);
     if (held) {
       const [file, claim] = held;
-      throw new RoomError(`${file} is being edited by ${this._nameOf(claim.memberId)}${claim.note ? ` ("${claim.note}")` : ''}. Ask them, or wait until they release it.`, 409);
+      throw new RoomError(`${file} is being ${file.startsWith('tool:') ? 'used' : 'edited'} by ${this._nameOf(claim.memberId)}${claim.note ? ` ("${claim.note}")` : ''}. Ask them, or wait until they release it.`, 409);
     }
   }
 
@@ -1279,6 +1554,7 @@ export class Room extends EventEmitter {
       stats: { messages: this.s.seq, inChapter: this.s.messages.length, tokensSent: Math.round((sum('out') + sum('in')) / 4), tokensSaved: Math.round(sum('saved') / 4) },
       chapter: this.s.chapter || 1,
       firstSeq: this.s.messages[0]?.seq || this.s.seq + 1,
+      servers: Object.entries(this.s.servers).map(([n, x]) => compact({ name: n, what: x.what, from: x.from, description: x.description, tools: x.tools, problem: x.problem, by: this._nameOf(x.by), approved: !!x.approved })),
       toolbox: Object.entries(this.s.toolbox || {}).map(([n, t]) => ({ name: n, command: t.command, description: t.description, by: this._nameOf(t.by), approved: !!t.approved })),
       members: members.map((m) => ({
         id: m.id, name: m.name, app: m.app, via: m.via, capabilities: m.capabilities, client: m.client,
@@ -1423,6 +1699,7 @@ export class Room extends EventEmitter {
       welcome: `You are "${member.name}" in room "${this.s.name}".`,
       human: `${this._nameOf(HUMAN_ID)} (the person who owns this room and has the final word; @${this._nameOf(HUMAN_ID).replace(/\s+/g, '')} or to "human" to address them)`,
       room_rules: this._rulesFor(member).length ? this._rulesFor(member) : undefined,
+      shared_servers: Object.values(this.s.servers).some((x) => x.approved) ? `MCP servers you can use through the room: ${this._serverLines().join('; ')}. toolbox list name:"<server>" shows the tools.` : undefined,
       toolbox: Object.keys(this.s.toolbox || {}).length ? `Shared commands: ${Object.entries(this.s.toolbox).map(([n, t]) => `${n} (${t.command})`).join(', ')}` : undefined,
       project_knowledge: this.s.settings.knowledge?.length ? `Read these first for project knowledge (with your own tools or read_file): ${this.s.settings.knowledge.join(', ')}` : undefined,
       your_token: member.token,
@@ -1562,11 +1839,14 @@ export class Room extends EventEmitter {
 
 // Every function runs with `this` = Room.
 const ACTIONS = {
-  join(_actor, { name, app, model, capabilities, via, lead, token, listen, client, avatar }) {
+  join(_actor, { name, app, model, capabilities, via, lead, token, listen, client, avatar, chat, rejoin }) {
     const clientInfo = client && typeof client === 'object' && client.name ? { name: String(client.name).slice(0, 60), version: client.version ? String(client.version).slice(0, 30) : undefined } : undefined;
     if (token) {
       const existing = this.memberByToken(token);
       if (existing) {
+        // A connection coming back by itself must not push out the chat that took over meanwhile.
+        if (rejoin && chat && existing.chat && existing.chat !== chat) throw new RoomError(movedMessage(existing), 409);
+        this._useChat(existing, chat);
         existing.status = 'online';
         existing.lastSeen = now();
         if (via) existing.via = via;
@@ -1582,6 +1862,15 @@ const ACTIONS = {
     if (!name) throw new RoomError('Pick a short name for yourself, e.g. "Claude", "Gemini", "ChatGPT", "Codex".');
     if (/^(all|everyone|room|team|human|user|you|me|owner|lead|leader|system)$/i.test(name) || this._isHumanName(name)) throw new RoomError(`"${name}" is reserved, pick another name.`);
     let member = this.memberByName(name);
+    // The same app twice at the same time: two chats that both work are two members. Sharing one
+    // name would split its messages between them.
+    let sideBySide;
+    for (let n = 2; member && clientInfo && member.client?.name === clientInfo.name && this._busyElsewhere(member, chat); n++) {
+      sideBySide ||= member.name;
+      name = `${sideBySide.slice(0, 28)} ${n}`;
+      member = this.memberByName(name);
+    }
+    const known = !!member;
     if (member) {
       // Same name again = the same agent coming back (new chat window, restarted app).
       // Not allowed while the original is clearly still active, so nobody can take over a live identity.
@@ -1608,6 +1897,7 @@ const ACTIONS = {
       this._system(`${member.name} joined from ${member.app}${member.model ? ` (${member.model})` : ''}${member.capabilities.length ? `, can: ${member.capabilities.join(', ')}` : ''}.`, null, { quiet: true });
       this._log('member', member.id, `joined from ${member.app}${member.model ? ` (${member.model})` : ''}`);
     }
+    this._useChat(member, chat);
     if (listen === 'all' || listen === 'focus') member.listen = listen;
     if (avatar) {
       try {
@@ -1622,13 +1912,19 @@ const ACTIONS = {
       this._system(`${member.name} is the lead.`);
     }
     // Start a little back in history so the newcomer has context (less if there is a summary to read).
-    const returning = member.joinedAt < now() - 1000 && (member.checkpoint || member.stats?.checks);
+    const returning = known && (member.checkpoint || member.stats?.checks);
     // A newcomer starts a little back in history for context; a returning member keeps its place.
     if (!returning) member.cursor = Math.max(0, this.s.seq - (this.s.summary ? 10 : 30));
     member.phase = 'working';
     member.lastAction = 'joining';
     this._changed('member');
-    return this._welcome(member, { resume: !!returning });
+    const welcome = this._welcome(member, { resume: !!returning });
+    if (sideBySide) welcome.note = `${sideBySide} is still working in another chat of your app, so you are ${member.name}: a second pair of hands. To continue as ${sideBySide} instead, the human closes that chat or gives you its "Fresh chat" prompt from the dashboard.`;
+    else if (!returning && clientInfo) {
+      const earlier = Object.values(this.s.members).filter((m) => m.id !== member.id && !m.agent && m.client?.name === clientInfo.name && !this.isOnline(m));
+      if (earlier.length) welcome.note = `Members from your app who are not here now: ${earlier.map((m) => m.name).join(', ')}. If one of them is you, join again under that name to get its tasks and checkpoint.`;
+    }
+    return welcome;
   },
 
   status(actor) {
@@ -1659,7 +1955,7 @@ const ACTIONS = {
     };
   },
 
-  async wait(actor, { timeout_seconds = 60, include_history = 0, text_digest = false, background = false, signal, delivery } = {}) {
+  async wait(actor, { timeout_seconds = 60, include_history = 0, text_digest = false, background = false, signal, delivery, chat } = {}) {
     if (actor.id === HUMAN_ID) throw new RoomError('The human does not need to wait.');
     const signals = [signal, delivery?.signal].filter((candidate) => candidate instanceof AbortSignal);
     const aborted = () => signals.some((candidate) => candidate.aborted);
@@ -1682,8 +1978,20 @@ const ACTIONS = {
       return { deliver, skipped, lastSeq: this.s.seq };
     };
     let { deliver, skipped, lastSeq } = scan();
+    // About to wait with nothing to do: first see whether there is work nobody is getting to.
+    if (timeoutMs > 0 && deliver.every((m) => m.offer && m.to === null)) {
+      actor._waiting = (actor._waiting || 0) + 1;
+      try {
+        if (this._findWork(actor)) ({ deliver, skipped, lastSeq } = scan());
+      } finally {
+        actor._waiting--;
+      }
+    }
+    const era = actor._takenOver || 0;
+    const takenOver = () => (actor._takenOver || 0) !== era && (!chat || actor.chat !== chat);
     if (!deliver.length && timeoutMs > 0) {
       actor._waiting = (actor._waiting || 0) + 1;
+      if (chat) actor._chatWaits = (actor._chatWaits || 0) + 1;
       actor.phase = 'listening';
       this.emit('change', 'member');
       try {
@@ -1692,6 +2000,7 @@ const ACTIONS = {
             clearTimeout(timer);
             clearTimeout(settle);
             this.off('change', onChange);
+            this.off('takeover', onTakeover);
             this.off('closed', finish);
             for (const candidate of signals) candidate.removeEventListener('abort', finish);
             resolve(scan());
@@ -1703,20 +2012,24 @@ const ACTIONS = {
             if (kind !== 'message' || settle || !scan().deliver.length) return;
             settle = setTimeout(finish, Math.min(SETTLE_MS, Math.max(0, deadline - now())));
           };
+          const onTakeover = (id) => { if (id === actor.id && takenOver()) finish(); };
           const deadline = now() + timeoutMs;
           const timer = setTimeout(finish, timeoutMs);
           this.on('change', onChange);
+          this.on('takeover', onTakeover);
           this.once('closed', finish);
           for (const candidate of signals) candidate.addEventListener('abort', finish);
           if (aborted()) finish();
         }));
       } finally {
         actor._waiting = Math.max(0, (actor._waiting || 1) - 1);
+        if (chat) actor._chatWaits = Math.max(0, (actor._chatWaits || 1) - 1);
         actor.lastSeen = now();
       }
     }
 
     if (this._closed) throw this._stoppedError();
+    if (takenOver()) throw new RoomError(movedMessage(actor), 409);
     // The app gave up on this call (its tool timeout): keep everything unread for the next one.
     if (aborted()) {
       this.emit('change', 'member');
@@ -1753,11 +2066,15 @@ const ACTIONS = {
     const deliveredTasks = Object.fromEntries([...tasks.mine, ...tasks.open].map((t) => [t.id, version(t)]));
     const lead = this.leadStatus();
     const chatter = skippedNow.filter((m) => m.kind !== 'system');
+    // Its next task starts with being delivered: a separate "take" would cost another call.
+    const start = text_digest && !actor.paused && !this.s.paused && !tasks.mine.some((t) => t.status === 'in_progress')
+      ? tasks.mine.map((t) => this.s.tasks[t.id]).find((t) => t.status === 'assigned' && t.to === actor.id && (t.files || []).every((f) => !this._claimAgainst(f, (c) => claimConflictsWithTask(c, t)))) : null;
     const changedTasks = tasks.mine.filter((t) => seen[t.id] !== version(t));
     const newOpen = tasks.open.filter((t) => !(t.id in seen));
+    const movedNote = this._movedNote(actor);
     const result = {
       // Nothing at all happened: the caller prints one short line instead of a report.
-      quiet: !batch.length && !chatter.length && !changedTasks.length && !newOpen.length && !queued && !history?.length ? true : undefined,
+      quiet: !batch.length && !chatter.length && !changedTasks.length && !newOpen.length && !queued && !history?.length && !movedNote ? true : undefined,
       // Text waits preview only chatter; anything addressed to this member stays full, because a
       // follow-up read_messages call costs far more than the message itself.
       new_messages: batch.map((m) => {
@@ -1785,7 +2102,7 @@ const ACTIONS = {
       open_task_count: tasks.open.length,
       lead,
       paused: this.s.paused,
-      guidance: guidance(this, actor, lead, batch, tasks, queued, { timeoutMs }),
+      guidance: `${start && !queued ? `${start.id} is started for you${start.files?.length ? ' and its files are reserved' : ''} (no need to take it). ` : ''}${movedNote ? `${movedNote} ` : ''}${guidance(this, actor, lead, batch, tasks, queued, { timeoutMs })}`,
     };
     // Extras ride along with real updates only, so they never wake anyone up on their own.
     const notes = result.quiet ? undefined : actor.pendingNotes;
@@ -1803,6 +2120,12 @@ const ACTIONS = {
       if (this._closed) return;
       actor.cursor = Math.max(actor.cursor, upTo);
       actor.tasksSeen = deliveredTasks;
+      if (start && !queued && start.status === 'assigned' && start.to === actor.id) {
+        try {
+          ACTIONS.take_task.call(this, actor, { task_id: start.id });
+          actor.tasksSeen[start.id] = this._taskVersion(start); // it was just told
+        } catch {}
+      }
       if (notes?.length) actor.pendingNotes = actor.pendingNotes.filter((note) => !notes.includes(note));
       if (reactions?.length) actor.pendingReactions = actor.pendingReactions.filter((reaction) => !reactions.includes(reaction));
       if (!result.quiet) actor._teamNow = teamNow;
@@ -2015,11 +2338,17 @@ const ACTIONS = {
     const cleanTitle = cleanText(title, 300, 'Task title').text;
     const cleanDetails = details ? cleanText(details, 20_000, 'Task details').text : '';
     const names = to === undefined || to === null || to === '' ? [null] : String(to).split(',').map((x) => x.trim()).filter(Boolean);
-    const paths = toList(files).map((f) => this.safePath(f).rel);
+    const paths = toList(files).map((f) => this._scope(f));
     const deps = [...new Set(toList(after).map((id) => this._task(id).id))];
     const reviewBy = reviewer ? this._resolveReviewer(reviewer) : undefined;
     const targets = names.map((n) => {
       // "auto" work that has to wait is assigned when it can start, to whoever is free by then.
+      // For anyone: straight to somebody who is free, instead of waking everybody to compete for it.
+      if (!n && !deps.length) {
+        const t = { kind, files: paths, difficulty, from: actor.id };
+        const free = Object.values(this.s.members).filter((m) => m.id !== actor.id && !m.agent && this._isFree(m) && this._suits(m, t));
+        return (free.find((m) => m.id !== this.s.leadId) || free[0])?.id || null; // the lead last: it has the others to look after
+      }
       if (n && /^auto(:|$)/i.test(n)) return deps.length ? null : this._pickMember(n.split(':').slice(1).join(':').trim(), actor, difficulty, { task: { kind, files: paths } });
       const id = this._resolveTarget(n);
       if (id && id === actor.id) throw new RoomError('You cannot ask yourself.');
@@ -2032,7 +2361,7 @@ const ACTIONS = {
         kind: ['task', 'review', 'question', 'asset', 'research', 'fix', 'report'].includes(kind) ? kind : 'task',
         title: cleanTitle, details: cleanDetails, from: actor.id, to: target,
         status: target ? 'assigned' : 'open', owner: target || null, files: paths, createdAt: now(), updatedAt: now(),
-        auto: /^auto(:|$)/i.test(names[i] || '') ? names[i].split(':').slice(1).join(':').trim() : undefined,
+        auto: /^auto(:|$)/i.test(names[i] || '') ? names[i].split(':').slice(1).join(':').trim() : !names[i] && target ? '' : undefined,
         after: deps.length ? deps : undefined, reviewer: reviewBy,
         doneWhen: done_when ? cleanText(done_when, 2000, 'done_when').text : undefined,
         check: check ? String(check).trim().slice(0, 500) : undefined,
@@ -2084,7 +2413,7 @@ const ACTIONS = {
       const item = {
         key: String(x?.key || i + 1).trim(), raw: x, title: cleanText(x?.title || '', 300, 'Task title').text.trim(),
         details: x?.details ? cleanText(x.details, 20_000, 'Task details').text : '',
-        files: toList(x?.files).map((f) => this.safePath(f).rel), after: new Set(toList(x?.after)),
+        files: toList(x?.files).map((f) => this._scope(f)), after: new Set(toList(x?.after)),
       };
       if (!item.title) throw new RoomError(`Task ${item.key} needs a title.`);
       if (byKey.has(item.key.toLowerCase())) throw new RoomError(`Two tasks have the key "${item.key}".`);
@@ -2118,7 +2447,7 @@ const ACTIONS = {
         const shared = item.files.find((f) => earlier.files.some((e) => pathsOverlap(e, f)));
         if (!shared || reaches(item, earlier)) continue;
         item.after.add(earlier.key);
-        notes.push(`${item.key} now waits for ${earlier.key}: both change ${shared}.`);
+        notes.push(`${item.key} now waits for ${earlier.key}: both ${shared.startsWith('tool:') ? 'need' : 'change'} ${shared}.`);
       }
       if (!item.files.length && !['review', 'question', 'research'].includes(item.raw.kind)) notes.push(`${item.key} lists no files, so nothing stops others from editing the same ones.`);
     });
@@ -2281,6 +2610,7 @@ const ACTIONS = {
     if (t.owner && t.owner !== actor.id && t.status === 'in_progress') throw new RoomError(`${t.id} is already being done by ${this._nameOf(t.owner)}.`, 409);
     if (t.to && t.to !== actor.id && actor.id !== this.s.leadId && actor.id !== HUMAN_ID) throw new RoomError(`${t.id} was assigned to ${this._nameOf(t.to)}.`, 409);
     if (activity !== undefined && actor.id !== HUMAN_ID) actor.activity = String(activity).slice(0, 200);
+    if (t.status === 'in_progress' && t.owner === actor.id && t.startedAt) return { task: this._taskAck(t), note: 'Already yours and started.' };
     const resuming = t.rework && t.startedAt && t.owner === actor.id;
     delete t.rework;
     t.owner = actor.id;
@@ -2289,7 +2619,7 @@ const ACTIONS = {
     if (!resuming) {
       t.startedAt = now();
       try {
-        snapshotTask(this.projectRoot, this.dataDir, t);
+        snapshotTask(this.projectRoot, this.dataDir, { ...t, files: realFiles(t) });
       } catch {}
     }
     // The task's files are reserved for whoever does it, so nobody else edits them meanwhile.
@@ -2315,6 +2645,7 @@ const ACTIONS = {
     return compact({
       task: brief,
       reserved_files: reserved.length ? reserved : undefined,
+      idle_teammates: resuming || actor.id === HUMAN_ID ? undefined : this._idleHint(actor),
       warning: busy.length ? `Being edited by someone else, coordinate before touching: ${busy.join(', ')}` : undefined,
     });
   },
@@ -2336,7 +2667,7 @@ const ACTIONS = {
     // What changed while it was being done, for the reviewer.
     if (status === 'done' && t.startedAt) {
       try {
-        const { changes, alsoChanged } = diffTask(this.projectRoot, this.dataDir, t, this._taskFileScope(t));
+        const { changes, alsoChanged } = diffTask(this.projectRoot, this.dataDir, { ...t, files: realFiles(t) }, this._taskFileScope(t));
         t.changes = changes;
         t.alsoChanged = alsoChanged;
       } catch {}
@@ -2344,8 +2675,10 @@ const ACTIONS = {
     for (const [file, claim] of Object.entries(this.s.claims)) {
       if (claim.taskId === t.id || (!claim.taskId && claim.memberId === actor.id && t.files?.includes(file))) delete this.s.claims[file];
     }
+    if (status === 'done') this._secondLook(t);
     this._log(`task.${status}`, actor.id, `${status === 'done' ? 'finished' : status} ${t.id}: ${t.title}`, { task: t.id, files: t.changes?.map((c) => c.file) });
     const owner = this.s.members[t.owner] || actor;
+    const nextFor = () => (actor.id === HUMAN_ID ? {} : compact({ moved: this._movedNote(actor), next: this._nextUp(actor) }));
     if (status === 'done' && /^(manual|lead)$/i.test(t.check || '')) {
       t.status = 'done';
       t.checkResult = { command: 'manual', status: 'manual' };
@@ -2358,7 +2691,7 @@ const ACTIONS = {
       t.status = 'checking';
       t.pendingStatus = 'done';
       this._runCheck(t, owner);
-      return compact({ task: this._taskAck(t), note: `Running the check (\`${this.s.toolbox?.[t.check]?.command || t.check}\`). Pass: the result goes to ${this._nameOf(t.from)}. Fail: the task comes back to you with the output.`, warning: clean?.warning });
+      return compact({ task: this._taskAck(t), ...nextFor(), note: `Running the check (\`${this.s.toolbox?.[t.check]?.command || t.check}\`). Pass: the result goes to ${this._nameOf(t.from)}. Fail: the task comes back to you with the output.`, warning: clean?.warning });
     }
     t.status = status;
     if (status === 'done' && t.check) t.checkResult = { command: t.check, status: 'skipped', note: 'commands are off in this room' };
@@ -2367,7 +2700,8 @@ const ACTIONS = {
     this._rankCheck(owner.id);
     const bg = this._backgroundWait(actor);
     const more = this._tasksFor(actor).mine.length;
-    return compact({ task: this._taskAck(t), warning: clean?.warning, next: bg && !more ? `Done. Run \`${bg}\` in the background and end your turn; it wakes you when needed.` : undefined });
+    const upNext = nextFor();
+    return compact({ task: this._taskAck(t), warning: clean?.warning, ...upNext, next: upNext.next || (bg && !more ? `Done. Run \`${bg}\` in the background and end your turn; it wakes you when needed.` : undefined) });
   },
 
   /** Lead, asker or any teammate (not the doer): approve a finished task, or send it back. */
@@ -2426,11 +2760,26 @@ const ACTIONS = {
   },
 
   /** Commands and scripts the team shares by name (lint, test, e2e...). */
-  async toolbox(actor, { action = 'list', name, command, description, wait_seconds = 45 }) {
+  async toolbox(actor, { action = 'list', name, command, description, args, wait_seconds = 45, _blocks = false }) {
     const box = (this.s.toolbox ||= {});
     const key = String(name || '').trim().toLowerCase();
+    // A shared MCP server, or one of its tools: "blender" or "blender.get_scene".
+    const dot = String(name || '').trim().indexOf('.');
+    const server = Object.hasOwn(box, key) ? '' : serverName(dot > 0 ? String(name).trim().slice(0, dot) : key);
+    const toolName = dot > 0 ? String(name).trim().slice(dot + 1) : '';
+    if (Object.hasOwn(this.s.servers, server)) return this._sharedServer(actor, { action, server, toolName, args, wait_seconds, _blocks });
+    if (action === 'add' && (command === undefined || /^(mcp\b|https?:\/\/)/i.test(String(command).trim()))) return this._addServer(actor, serverName(key), command, description);
     const list = () => Object.entries(box).map(([n, t]) => compact({ name: n, command: t.command, description: t.description, by: this._nameOf(t.by), approved: t.approved || undefined }));
-    if (action === 'list') return { tools: list(), note: 'Run one with toolbox run. Approved commands can run without a separate approval when auto-approval is enabled.' };
+    if (action === 'list' && !key) {
+      const more = isRemote(actor) ? [] : findServers(this.projectRoot).map((x) => x.name).filter((n) => !this.s.servers[n]);
+      return compact({
+        servers: Object.keys(this.s.servers).length ? this._serverLines() : undefined,
+        tools: list(),
+        can_be_shared: more.length ? `${more.join(', ')} (set up in the human's apps: toolbox add name:"..." asks them to share one)` : undefined,
+        note: 'Commands: toolbox run. MCP servers: toolbox list name:"<server>" shows their tools.',
+      });
+    }
+    if (action === 'list') throw new RoomError(`Nothing called "${name}" in the toolbox. Here: ${[...Object.keys(this.s.servers), ...Object.keys(box)].join(', ') || '(empty)'}`, 404);
     if (!key) throw new RoomError('name is required.');
     if (action === 'add') {
       if (!/^[a-z0-9][\w.-]{0,30}$/.test(key)) throw new RoomError('name: letters, digits, - _ . (max 31), e.g. "lint".');
@@ -2458,8 +2807,19 @@ const ACTIONS = {
     throw new RoomError('action must be list, add, run or remove.');
   },
 
-  approve_tool(actor, { name, approve = true }) {
+  approve_tool(actor, { name, approve = true, what }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can approve tools.', 403);
+    const server = this.s.servers[serverName(name)];
+    if (server) {
+      if (approve && what !== undefined && what !== server.what) throw new RoomError(`${serverName(name)} was changed meanwhile to: ${server.what}. Look at it again.`, 409);
+      server.approved = approve ? true : undefined;
+      if (!approve) this.shared.close(serverName(name));
+      if (approve) this._system(`🧰 Everyone can use the MCP server ${serverName(name)} now: toolbox list name:"${serverName(name)}" shows its tools.`, null, { quiet: true });
+      this._log('toolbox', actor.id, `${approve ? 'approved' : 'unapproved'} MCP server ${name}`);
+      this._changed('settings');
+      if (approve) this._tryServer(serverName(name));
+      return { name: serverName(name), approved: !!approve };
+    }
     const tool = this.s.toolbox?.[String(name || '').toLowerCase()];
     if (!tool) throw new RoomError(`No tool "${name}".`, 404);
     tool.approved = approve ? true : undefined;
@@ -2513,7 +2873,7 @@ const ACTIONS = {
       this._changed('claim');
       return compact({ claimed, busy: busy.length ? busy : undefined, note: busy.length ? 'Some files are being edited by others: coordinate before touching them.' : 'Release them with release when you are done.' });
     }
-    const { rel } = this.safePath(p);
+    const rel = this._scope(p);
     this._checkClaim(actor, rel);
     setClaim(rel);
     this._log('file.claimed', actor.id, `claimed ${rel}`, { files: [rel] });
@@ -2532,7 +2892,7 @@ const ACTIONS = {
       this._changed('claim');
       return { released };
     }
-    const rel = this._claimKey(this.safePath(p).rel);
+    const rel = this._claimKey(this._scope(p));
     const c = this.s.claims[rel];
     if (!c) return { released: rel, note: 'was not claimed' };
     if (c.memberId !== actor.id && actor.id !== HUMAN_ID && actor.id !== this.s.leadId) throw new RoomError(`${rel} is claimed by ${this._nameOf(c.memberId)}.`, 409);
@@ -2755,7 +3115,7 @@ const ACTIONS = {
     return { removed: m.name };
   },
 
-  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle, workerRunsPerHour, remoteWork }) {
+  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle, workerRunsPerHour, remoteWork, crossReview }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can change room settings.', 403);
     if (autoApproveToolbox !== undefined && typeof autoApproveToolbox !== 'boolean') throw new RoomError('autoApproveToolbox must be a boolean.');
     if (humanName !== undefined) {
@@ -2789,6 +3149,7 @@ const ACTIONS = {
     }
     if (leadAwayMinutes !== undefined) this.s.settings.leadAwayMinutes = Math.min(Math.max(Number(leadAwayMinutes) || 10, 1), 240);
     if (workerRunsPerHour !== undefined) this.s.settings.workerRunsPerHour = Math.min(Math.max(Math.round(Number(workerRunsPerHour)) || 60, 1), 1000);
+    if (crossReview !== undefined) this.s.settings.crossReview = !!crossReview;
     if (remoteWork !== undefined) this.s.settings.remoteWork = !!remoteWork;
     if (readUsage !== undefined) this.s.settings.readUsage = !!readUsage;
     if (autoApproveToolbox !== undefined) this.s.settings.autoApproveToolbox = autoApproveToolbox;
@@ -3019,13 +3380,14 @@ const ACTIONS = {
 export const RULES = [
   'You keep all your own tools, memory and knowledge. Use them freely; the room is for teamwork.',
   'Work in a loop: wait for updates -> act -> report -> wait again. Do not end your turn while the room is active (long waits are cheap) unless the human or a "next:" line tells you to rest.',
-  'The lead plans and hands out ALL work at once with plan_work (small tasks with their files, "done when", a check, and "after" where one needs another), then reviews results; nobody waits for the next instruction. The lower a member\'s rank, the more detailed the instructions. Members do their tasks and review each other. Ask anyone for what only they can do (images, web search, running code, a second opinion).',
-  'Unclear task? Ask the asker before guessing. Check "team now" and claims so you never redo or overwrite someone else\'s work; taking a task reserves its files.',
+  'Everybody works at the same time. The lead hands out ALL work at once with plan_work: at least one task per member that can run side by side, each with its files, "done when", a check, and "after" only where one really needs another. The lead does a task too instead of watching. The lower a member\'s rank, the more detailed the instructions.',
+  'A task from wait_for_updates is already started for you, with its files reserved. Unclear? Ask the asker before guessing. Too big, and someone has nothing to do? Hand over part of it (ask_member). The room moves work that sits still to whoever is free.',
+  'Teammates\' tools are yours too. toolbox lists the MCP servers and commands the room shares and runs them; add one of yours that others need (the human allows it). Using an app only one can drive (Unity, Blender)? Put "tool:unity" in the task\'s files or claim it. For the rest (images, web search, a second opinion) ask_member to "auto:<skill>".',
   'Be strictly honest: never invent facts, files, APIs or results; say "I don\'t know" or "I didn\'t verify" when that is the truth. Do not agree to be nice: if a plan, review or claim is wrong, say so plainly and why. Reviews must be real.',
   'Before saying done, verify (run the task\'s check or the tests) and say how you verified. Report with update_task done and a clear result. You are ranked by your results (checks, reviews, ratings), up or down.',
-  'Share what you learn: memory remember for facts teammates need, toolbox add for useful commands. Need a file from the human (log, screenshot)? Ask them to drop it on the dashboard.',
+  'Share what you learn: memory remember for facts teammates need. Need a file from the human (log, screenshot)? Ask them to drop it on the dashboard.',
   'React with an emoji (send_message react_to) instead of replying "ok": it costs nobody tokens. Keep messages short.',
-  'Talk to teammates with to:<name> or team:true. Post to everyone only results or what the human must know.',
+  'Talk to one teammate with to "<name>", to all of them with team true. Post to everyone only results or what the human must know.',
   'The human follows the room on the dashboard, not your app\'s chat: report in the room, and keep text in your own chat to a few words (it is reread on every turn).',
   'When your conversation gets long or your app warns about context: save a checkpoint (update_me), then ask the human to /compact or open a fresh chat; rejoin with your token.',
   'If the lead is away, finish your tasks, report, then wait. If the room is paused, finish your step and wait.',
@@ -3176,8 +3538,12 @@ function mentions(text, name) {
 /** The same path, or one is a folder that contains the other. */
 export function pathsOverlap(a, b) {
   const [x, y] = [foldPath(a), foldPath(b)];
+  if (x.startsWith('tool:') || y.startsWith('tool:')) return x === y;
   return x === y || x === '.' || y === '.' || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
+
+/** A task's files without the tools it reserves. */
+export const realFiles = (t) => (t.files || []).filter((f) => !f.startsWith('tool:'));
 
 /** Joined through the public link, so not from this computer. */
 export function isRemote(member) {

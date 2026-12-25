@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { HUMAN, HUMAN_ID, isRemote } from './room.js';
+import { HUMAN, HUMAN_ID, isRemote, realFiles } from './room.js';
 import { readJson, writeJson } from './util.js';
 import { CLIS, detectCli, failureKind, runCli, validModel } from './workers.js';
 import { chatPrompt, planPrompt, reviewPrompt, taskPrompt } from './prompts.js';
@@ -27,7 +27,6 @@ const ACCESS = ['read', 'edit', 'full'];
 const MAX_TRIES = 3; // the same job failing this often is given up
 const COOL_MS = 15 * 60_000; // pause after a usage limit
 const IDLE_CHECK_MS = 30_000;
-const STEAL_AFTER_MS = 20_000; // "auto" work waiting behind a busy worker goes to a free one
 const MAX_AGENT_CHAT = 3; // answers in a row that only other hub-run members asked for
 const LIVE_LINES = 200;
 
@@ -280,9 +279,7 @@ export class AgentRunner {
     if (open) return open;
     // Automatically handed-out work that waits behind something else its owner is doing.
     return tasks.find((t) => {
-      if (t.status !== 'assigned' || t.auto === undefined || t.to === m.id || Date.now() - t.updatedAt < STEAL_AFTER_MS || !this._skilled(m, t) || !able(t)) return false;
-      const owner = room.s.members[t.to];
-      return !owner || (owner.agent && tasks.some((x) => x !== t && x.owner === owner.id && ['in_progress', 'assigned'].includes(x.status)));
+      return t.to !== m.id && this._skilled(m, t) && able(t) && room._isStuck(t);
     });
   }
 
@@ -448,7 +445,7 @@ export class AgentRunner {
       const { written, problems } = await this._writeFiles(m, r.text);
       if (problems.length) [status, result] = ['blocked', `${result}\nNot written: ${problems.join('; ')}`];
       else if (written.length) result += `\nWrote ${written.join(', ')}.`;
-      else if (status === 'done' && t.files?.length) [status, result] = ['blocked', `${result}\n(It wrote no files.)`];
+      else if (status === 'done' && realFiles(t).length) [status, result] = ['blocked', `${result}\n(It wrote no files.)`];
     }
     loop.fails.delete(job.key);
     await this._remember(m, answer.remember);

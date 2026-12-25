@@ -23,7 +23,7 @@ async function until(check, message) {
   assert.fail(message);
 }
 
-test('a CLI background wait survives a hub restart on a different port', { timeout: 18_000 }, async (t) => {
+test('a CLI background wait survives a hub restart, and the project keeps its own port', { timeout: 40_000 }, async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-wait-restart-'));
   const home = path.join(project, 'test-home');
   const env = {
@@ -84,7 +84,7 @@ test('a CLI background wait survives a hub restart on a different port', { timeo
 
   const after = JSON.parse((await cli(['start', '--json'])).stdout);
   assert.equal(after.code, before.code);
-  assert.notEqual(new URL(after.invite).port, String(oldPort));
+  assert.equal(new URL(after.invite).port, String(oldPort));
   assert.equal((await roomApi(after, 'send', { text: 'hello after restart', to: 'Background listener' })).status, 200);
 
   const settled = await pending;
