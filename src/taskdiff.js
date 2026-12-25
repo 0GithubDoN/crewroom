@@ -177,3 +177,26 @@ export function savedDiff(dataDir, taskId) {
     return null;
   }
 }
+
+const DEFINES = /^\+(?: {0,4}|\t)((?:export |default |public |static |async |pub |abstract |final )*(?:function\*?|class|interface|type|enum|struct|trait|def|fn|func|const|let) +[A-Za-z_$][\w$]*.*)$/;
+
+/**
+ * What a following task needs from a finished one without searching the project again: the files that
+ * changed and what was newly defined in them, read from the recorded diff.
+ */
+export function handover(dataDir, t) {
+  const files = (t.changes || []).slice(0, 8).map((c) => c.file);
+  if (!files.length) return '';
+  const lines = (savedDiff(dataDir, t.id) || '').split('\n');
+  const before = new Set(lines.filter((l) => l.startsWith('-')).map((l) => l.slice(1).trim()));
+  const found = [];
+  for (const l of lines) {
+    const m = l.match(DEFINES);
+    if (!m || before.has(l.slice(1).trim())) continue;
+    // Constants only when they are functions or exported: the rest is detail.
+    if (/^(const|let) /.test(m[1]) && !/=>|function/.test(m[1])) continue;
+    const name = m[1].replace(/\s*(=>.*|\{[^)]*|:)$/, '').replace(/\s*=\s*$/, '').trim().slice(0, 90);
+    if (!found.includes(name)) found.push(name);
+  }
+  return `Changed: ${files.join(', ')}${t.changes.length > 8 ? ` and ${t.changes.length - 8} more` : ''}${found.length ? `. New or changed: ${found.slice(0, 8).join('; ')}${found.length > 8 ? `; ${found.length - 8} more` : ''}` : ''}`;
+}

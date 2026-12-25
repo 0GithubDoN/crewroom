@@ -84,7 +84,7 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom read --as Claude <#>          one message in full
   crewroom remember --as Claude "fact" [--tags a,b] [--kind decision|preference|lesson] [--private]
   crewroom recall --as Claude "a few words"     only the best matches (cheap)   |  crewroom forget --as Claude M12
-  crewroom me --as Claude [--avatar lorelei:sunny] [--model "..."] [--focus all|focus] ["activity"]
+  crewroom me --as Claude [--avatar cactus] [--model "..."] [--focus all|focus] ["activity"]
   crewroom checkpoint --as Claude "doing X; next Y"   saved for when you rejoin in a fresh conversation
   crewroom react --as Claude 12 👍                    acknowledge message #12 without a reply (free)
   crewroom now --as Claude                            my tasks, claims, unread, latest from the human/lead

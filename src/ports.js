@@ -49,23 +49,23 @@ export class ProjectPorts {
     // A project that was moved keeps its port (a copy, whose original still exists, gets its own).
     const known = saved.find((x) => same(x.project, project)) || saved.find((x) => x.code === code && !hasRoom(x.project));
     if (!known) return this._assign(project, code);
-    if (!same(known.project, project)) {
-      await this._release(this._find(known.project));
-      this.log(`the project on port ${known.port} moved to ${project}`);
-    }
+    const moved = same(known.project, project) ? null : this._find(known.project);
+    if (moved) this.log(`the project on port ${known.port} moved to ${project}`);
     this._remember({ project, port: known.port, code });
-    return this._hold(project, known.port);
+    return this._hold(project, known.port, moved);
   }
 
-  _hold(project, port) {
+  /** Registered at once, so a second call finds it; `before` is the same project at its old place. */
+  _hold(project, port, before) {
     const entry = { project, port, server: null, listening: false, blocked: false, timer: null };
     this.held.push(entry);
-    entry.ready = this._take(entry);
+    entry.ready = before ? this._release(before).then(() => this._take(entry)) : this._take(entry);
     return entry.ready;
   }
 
   /** The project's own port: never swapped for another one. If a program has it, take it back as soon as it is free. */
   async _take(entry) {
+    if (!this.held.includes(entry)) return;
     try {
       const server = await this._listen(entry, entry.port);
       if (!this.held.includes(entry)) return void server.close();

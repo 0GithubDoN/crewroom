@@ -38,10 +38,11 @@ export function tomlServers(text) {
     if (s.startsWith('{')) return Object.fromEntries([...s.matchAll(/([\w-]+|"[^"]+")\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/g)].map((m) => [m[1].replace(/^"|"$/g, ''), value(m[2])]));
     return s.startsWith('true') ? true : s.startsWith('false') ? false : undefined;
   };
-  const lines = text.split(/\r?\n/);
+  // Without comments; a # inside quotes is not one.
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/("(?:[^"\\]|\\.)*"|'[^']*')|#.*$/g, (_, quoted) => quoted || ''));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (!line || line.startsWith('#')) continue;
+    if (!line) continue;
     const table = line.match(/^\[([^[\]]+)\]/);
     if (table) {
       const keys = [...table[1].matchAll(/"([^"]+)"|'([^']+)'|([\w-]+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
@@ -54,7 +55,7 @@ export function tomlServers(text) {
     const pair = at && line.match(/^([\w-]+|"[^"]+")\s*=\s*(.*)$/);
     if (!pair) continue;
     let raw = pair[2];
-    while (raw.startsWith('[') && !/\]\s*(#.*)?$/.test(raw) && i + 1 < lines.length) raw += ` ${lines[++i].trim()}`;
+    while (raw.startsWith('[') && !/\]\s*$/.test(raw) && i + 1 < lines.length) raw += ` ${lines[++i].trim()}`;
     at[pair[1].replace(/^"|"$/g, '')] = value(raw);
   }
   return servers;
@@ -234,7 +235,8 @@ export class SharedTools {
   /** A server nobody uses for a while is stopped; the next call starts it again. */
   _rest(name, live) {
     clearTimeout(live.idle);
-    live.idle = setTimeout(() => (live.active ? this._rest(name, live) : this.close(name)), IDLE_MS);
+    if (this.live.get(name) !== live) return; // closed, or started anew, in the meantime
+    live.idle = setTimeout(() => (live.active ? this._rest(name, live) : this.live.get(name) === live && this.close(name)), IDLE_MS);
     live.idle.unref?.();
   }
 

@@ -18,7 +18,7 @@ test('a goal runs by itself: plan, parallel work, dependencies, a failing check,
         { key: 'c', title: 'Join the parts', files: ['c.txt'], after: ['a', 'b'] },
       ] };
     }
-    await sleep(300);
+    await sleep(800); // long enough to overlap on a busy computer
     const file = prompt.match(/yours to change: (\S+)/)[1];
     fs.writeFileSync(file, file === 'c.txt' ? fs.readFileSync('a.txt', 'utf8') + fs.readFileSync('b.txt', 'utf8') : `${task}\n`);
     return { status: 'done', result: `wrote ${file}`, remember: file === 'a.txt' ? ['Part a holds its task id.'] : [] };

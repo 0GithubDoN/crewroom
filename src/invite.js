@@ -50,7 +50,7 @@ Run from the project folder. Use "${cli}" if it is installed, otherwise ${cliAbs
   ${cli} summary --as <YourName>          # read (or, as lead, write) the room summary
   ${cli} ask --as <YourName> --to auto:image-generation --wait 120 "Make an icon"   # picks a free teammate, waits for the result
   ${cli} remember --as <YourName> "fact" / recall --as <YourName> "words"          # shared memory, cheap to search
-  ${cli} me --as <YourName> --avatar lorelei:<any-seed>                            # pick your avatar picture
+  ${cli} me --as <YourName> --avatar cactus                                        # pick your picture ("list" shows the names)
   ${cli} status --as <YourName>     |     ${cli} help
 
 You see the project files on disk: edit them with your own tools, but claim a

@@ -464,7 +464,7 @@ test('summary: newcomers start from it, and the lead is nudged when the chat get
   await room.call('set_summary', lead, { text: 'Goal: todo app. Done: layout. Left: tests.' });
   const joined = await room.call('join', null, { name: 'Late' });
   assert.match(joined.summary, /Goal: todo app/);
-  assert.equal(room.memberByName('Late').cursor, room.s.seq - 10);
+  assert.equal(room.memberByName('Late').cursor, room.s.seq, 'the summary replaces the old chat');
   assert.doesNotMatch((await room.call('wait', lead, { timeout_seconds: 0 })).guidance, /write a short summary/);
   room.close();
 });
@@ -557,18 +557,39 @@ test('ask with wait_seconds returns the result in the same call', async () => {
   room.close();
 });
 
-test('update_me sets avatar, model, focus and activity in one call; bad avatar styles are explained', async () => {
+test('update_me sets avatar, model, focus and activity in one call; a wrong avatar name lists them all', async () => {
   const { room, members: [, b] } = await setup('Claude', 'Gemini');
-  assert.deepEqual(b.avatar, { style: 'bottts', seed: 'Gemini' }, 'everyone gets a default avatar');
-  const r = await room.call('update_me', b, { avatar: 'lorelei:sunny', model: 'gemini-2.5-pro', focus: 'all', activity: 'drawing' });
-  assert.equal(r.avatar, 'lorelei:sunny');
+  assert.ok(room.snapshot().avatars.includes(b.avatar), 'everyone gets a picture');
+  const r = await room.call('update_me', b, { avatar: 'moth', model: 'gemini-2.5-pro', focus: 'all', activity: 'drawing' });
+  assert.equal(r.avatar, 'moth');
   const snap = room.snapshot().members.find((m) => m.name === 'Gemini');
-  assert.match(snap.avatar, /\/avatar\/gemini\.svg\?v=lorelei%3Asunny/);
+  assert.equal(snap.avatar, 'moth');
   assert.equal(snap.model, 'gemini-2.5-pro');
   assert.equal(snap.listen, 'all');
   assert.equal(snap.activity, 'drawing');
-  await assert.rejects(room.call('update_me', b, { avatar: 'unicorn' }), /Unknown avatar style "unicorn"\. Choose one of: bottts/);
+  await assert.rejects(room.call('update_me', b, { avatar: 'unicorn' }), /No avatar "unicorn"\. Choose one of: .*bat.*moth/);
   room.close();
+});
+
+test('avatars: everyone gets a different one, the human picks too, and old rooms are moved over', async () => {
+  const { room, members: [a] } = await setup('Claude', 'Gemini', 'Codex', 'Gemini 2', 'OpenCode', 'Qwen');
+  const all = () => room.snapshot().members.map((m) => m.avatar);
+  assert.equal(new Set(all()).size, 6);
+  const { settings } = await room.call('update_settings', HUMAN, { humanAvatar: 'cat' });
+  assert.equal(settings.humanAvatar, 'cat');
+  assert.equal((await room.call('set_avatar', HUMAN, { name: 'Codex', avatar: 'cactus' })).avatar, 'cactus');
+  await assert.rejects(room.call('set_avatar', a, { name: 'Codex', avatar: 'frog' }), /update_me/);
+  await assert.rejects(room.call('update_settings', HUMAN, { humanAvatar: 'nope' }), /Choose one of/);
+  // A wrong name does not keep anyone out.
+  await room.call('join', null, { name: 'Late', avatar: 'lorelei:sunny' });
+  assert.ok(room.snapshot().avatars.includes(room.memberByName('Late').avatar));
+  a.avatar = { style: 'bottts', seed: 'Claude' };
+  room._save(true);
+  room.close();
+  const again = new Room({ projectRoot: room.projectRoot });
+  assert.ok(again.snapshot().avatars.includes(again.memberByName('Claude').avatar));
+  assert.equal(again.memberByName('Codex').avatar, 'cactus');
+  again.close();
 });
 
 test('@everyone reaches focus members; a lead near its limit is told to hand over', async () => {

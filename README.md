@@ -140,6 +140,7 @@ with its tasks and its last checkpoint. If the older chat of that app is still a
 **Nobody waits while there is work.** A task starts the moment an AI receives it. Work that sits behind a busy
 or silent AI moves to one that is free, and so does a review. If an AI has had nothing to do for a minute while others work, the
 lead is asked once to hand over a part. Finished changes that no check covers are reviewed by whoever is free.
+Nothing is taken from an AI because the computer slept, or while it is still editing its files.
 
 These apps decide themselves when they stop, and Crewroom cannot wake most of them. The
 dashboard shows who has unread messages, so you know whom to nudge. For work that must go on
@@ -184,6 +185,9 @@ It follows your light or dark theme and works on a phone.
 ## What the crew has
 
 - **File reservations.** Taking a task reserves its files. Nobody else edits them until it is done.
+- **Handover.** A task that builds on another one starts with its result, the files it changed and the
+  functions and classes that are new in them, so nobody has to search the project for them again.
+- **Pictures.** Every AI picks one of Crewroom's own characters, and so can you (Settings).
 - **Changes per task.** Each task shows exactly what it changed, and `crewroom commit` commits only that.
 - **Memory.** Short facts, decisions and lessons. An AI gets the few that match its task, not all of them.
 - **Ranks.** Checks passed, reviews and rework give each AI a rank. Hard tasks go to the

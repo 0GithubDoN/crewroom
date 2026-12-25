@@ -40,6 +40,16 @@ export function askHub(home, timeout = 2000) {
   });
 }
 
+function claimGuard(file) {
+  try {
+    fs.closeSync(fs.openSync(file, 'wx'));
+    return true;
+  } catch {
+    try { if (Date.now() - fs.statSync(file).mtimeMs > 10_000) fs.rmSync(file, { force: true }); } catch {} // its hub crashed too
+    return false;
+  }
+}
+
 /**
  * Take the lock, or return null if another hub has it. A hub that is just stopping is waited for.
  * describe() is what askHub() answers.
@@ -48,23 +58,40 @@ export async function takeLock(home, describe, { patience = 10_000 } = {}) {
   const address = lockAddress(home);
   const deadline = Date.now() + patience;
   for (;;) {
+    const open = new Set();
     const server = net.createServer((socket) => {
-      socket.on('error', () => {});
+      open.add(socket);
+      socket.on('error', () => {}).on('close', () => open.delete(socket));
       socket.end(JSON.stringify(describe()));
     });
-    const err = await new Promise((resolve) => {
+    const listen = () => new Promise((resolve) => {
       server.once('error', resolve);
-      server.listen(address, () => resolve(null));
+      server.listen(address, () => { server.off('error', resolve); resolve(null); });
     });
+    let err = await listen();
+    // A socket left behind by a hub that crashed. Only one hub at a time may clear it away and take its place,
+    // or it could delete the socket another one has just opened.
+    if (err && process.platform !== 'win32' && ['EADDRINUSE', 'EACCES'].includes(err.code) && !(await askHub(home))) {
+      const guard = `${address}.clear`;
+      if (claimGuard(guard)) {
+        try {
+          if (!(await askHub(home))) {
+            fs.rmSync(address, { force: true });
+            err = await listen();
+          }
+        } finally {
+          fs.rmSync(guard, { force: true });
+        }
+      }
+    }
     if (!err) {
       server.on('error', () => {});
       server.unref();
-      return { release: () => new Promise((resolve) => { server.close(() => resolve()); }) };
+      return { release: () => new Promise((resolve) => { server.close(() => resolve()); for (const s of open) s.destroy(); }) };
     }
     if (!['EADDRINUSE', 'EACCES'].includes(err.code)) throw err;
     const holder = await askHub(home);
-    if (!holder && process.platform !== 'win32') fs.rmSync(address, { force: true }); // left behind by a hub that crashed
-    else if (holder?.hubId && !holder.stopping) return null; // no clear answer: it is busy or just ending, so ask again
+    if (holder?.hubId && !holder.stopping) return null; // no clear answer: it is busy or just ending, so ask again
     if (Date.now() > deadline) return null;
     await delay(100);
   }

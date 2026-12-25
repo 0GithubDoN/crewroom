@@ -10,6 +10,10 @@ import { HUMAN } from '../src/room.js';
 import { Hub } from '../src/hub.js';
 import { tomlServers, describeServer, parseServer } from '../src/shared.js';
 
+test('Codex config: comments are not read as arguments', () => {
+  assert.deepEqual(tomlServers('[mcp_servers.x] # "a"\ncommand = "npx" # "b"\nargs = [\n  "-y", # "not this"\n  "https://h/#top"\n]\n').x, { command: 'npx', args: ['-y', 'https://h/#top'] });
+});
+
 const FAKE = fileURLToPath(new URL('../test-support/fake-mcp.js', import.meta.url));
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const closing = [];

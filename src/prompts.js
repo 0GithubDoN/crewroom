@@ -91,7 +91,7 @@ export function taskPrompt(room, m, t) {
     others.length ? `Other AIs are editing these right now, so leave them alone: ${others.slice(0, 40).join(', ')}` : '',
     t.doneWhen ? `Done when: ${t.doneWhen}` : '',
     t.check && !/^(manual|lead)$/i.test(t.check) ? `When you finish, this check runs by itself and must pass: ${room.s.toolbox?.[t.check]?.command || t.check}` : '',
-    deps.length ? `It builds on finished work:\n${list(deps.map((d) => `${d.id} ${d.title}: ${cut(d.result || 'done', 800)}`))}` : '',
+    deps.length ? `It builds on finished work:\n${list(deps.map((d) => `${d.id} ${d.title}: ${cut(d.result || 'done', 800)}${room.handover(d)}`))}` : '',
     back ? `YOUR EARLIER ATTEMPT WAS SENT BACK. What must change:\n${cut(back.note || 'see the review', 4000)}` : '',
     failed ? `THE CHECK FAILED after your earlier attempt (your changes are still in the files):\n${cut(failed.output || '', 4000)}` : '',
     facts(room, m, `${t.title} ${(t.files || []).join(' ')} ${deps.map((d) => d.title).join(' ')}`),

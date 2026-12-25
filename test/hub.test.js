@@ -494,15 +494,16 @@ test('the dashboard can explicitly stop its room and release active waits', { ti
   assert.match(interrupted.content[0].text, /room is stopped.*crewroom start/i);
 });
 
-test('avatars are drawn locally as SVG', async () => {
+test('avatars are our own pictures, served by the hub', async () => {
   const api = (action, body) => fetch(`${hub.localBase}/r/${room.code}/api/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  await (await api('join', { name: 'Pic', avatar: 'pixel-art:hello' })).json();
+  await (await api('join', { name: 'Pic', avatar: 'frog' })).json();
   const snap = room.snapshot().members.find((m) => m.name === 'Pic');
-  const res = await fetch(`${hub.localBase}${snap.avatar}`);
+  assert.equal(snap.avatar, 'frog');
+  const res = await fetch(`${hub.localBase}/r/${room.code}/avatar/frog`);
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('content-type'), 'image/svg+xml');
-  assert.match(await res.text(), /^<svg/);
-  assert.equal((await fetch(`${hub.localBase}/r/${room.code}/avatar/nobody.svg`)).status, 404);
+  assert.match(res.headers.get('content-type'), /^image\//);
+  assert.ok((await res.arrayBuffer()).byteLength > 100);
+  for (const bad of ['nobody', '..%2Fdashboard.html', '__proto__']) assert.equal((await fetch(`${hub.localBase}/r/${room.code}/avatar/${bad}`)).status, 404);
 });
 
 test('invite prompt: ready to paste, with code, role and how to join', async () => {

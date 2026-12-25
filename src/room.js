@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, realPath, readJson, writeJson } from './util.js';
 import { runShell, gitChanges, checkCoverage } from './exec.js';
-import { parseAvatar } from './avatars.js';
+import { AVATARS, parseAvatar, pickAvatar } from './avatars.js';
 import { Ledger } from './ledger.js';
 import { SharedTools, serverName, parseServer, showServer, fullCommand, findServers } from './shared.js';
-import { snapshotTask, diffTask, savedDiff } from './taskdiff.js';
+import { snapshotTask, diffTask, savedDiff, handover } from './taskdiff.js';
 
 const MAX_MESSAGES_KEPT = 5000;
 const MAX_READ_CHARS = 200_000;
@@ -56,6 +56,11 @@ const RESCUE_AFTER_MS = 2 * 60_000; // work waiting this long on someone unavail
 const PLANNER_AWAY_MS = 10 * 60_000;
 const QUEUED_MS = 20_000; // work queued behind something else its owner is doing goes to whoever is free
 const UNSEEN_MS = 3 * 60_000; // ...and so does work for an AI that has gone quiet without starting it
+const ASLEEP_MS = 60_000; // no tick for this long: the computer slept
+const RECENT_MS = 2 * 24 * 3600_000; // older messages are no help to an AI that comes back
+const REVIEWING_MS = 10 * 60_000; // time for an AI that read a review request, before somebody else is asked
+const DIRECT_MS = 10 * 60_000; // work given to one AI by name waits this long for it to come back
+const EDITING_MS = 15 * 60_000; // an AI whose task files changed this recently is at work, even if the room hears nothing
 const IDLE_NOTE_MS = 60_000; // tell the lead when someone has had nothing to do for this long
 const IDLE_NOTE_EVERY_MS = 10 * 60_000;
 // Windows and macOS treat Src/App.js and src/app.js as one file, so claims must too.
@@ -96,6 +101,8 @@ export class Room extends EventEmitter {
     if (saved) {
       this.s = saved;
       this.s.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
+      this._awakeAt = now(); // the hub was off: the AIs get time to come back
+      for (const m of Object.values(this.s.members)) this._giveAvatar(m);
       if ([180, 1800].includes(this.s.settings.onlineSeconds)) this.s.settings.onlineSeconds = DEFAULT_SETTINGS.onlineSeconds; // old defaults
       this.s.commands ||= [];
       this.s.memory ||= [];
@@ -118,6 +125,7 @@ export class Room extends EventEmitter {
         if (t.status !== 'checking') continue;
         t.status = 'done';
         t.checkResult = { ...t.checkResult, status: 'interrupted' };
+        this._freeTaskFiles(t);
       }
     } else {
       this.s = {
@@ -295,6 +303,12 @@ export class Room extends EventEmitter {
   }
 
   // ---------- identity ----------
+
+  /** Everyone has a picture, if possible one that nobody else in the room has. */
+  _giveAvatar(m) {
+    if (AVATARS.includes(m.avatar)) return;
+    m.avatar = pickAvatar(m.name, [this.s.settings.humanAvatar, ...Object.values(this.s.members).map((x) => x.avatar)]);
+  }
 
   /** This chat now speaks for the member; the one before is told to stop. */
   _useChat(member, chat) {
@@ -493,6 +507,8 @@ export class Room extends EventEmitter {
     this._log(passed ? 'check.passed' : 'check.failed', owner.id, `${t.id} check \`${command}\` ${passed ? 'passed' : `failed (exit ${c.exitCode})`}`, { task: t.id });
     if (passed) {
       this._deliverResult(t, owner);
+    } else if (!this._isHere(owner.id)) {
+      this._handOver(t, owner.name, `Its check \`${command}\` failed:\n${output.slice(-1000)}`);
     } else {
       this._reopen(t, owner.id);
       if (this._giveUp(t, owner, `its check \`${command}\` keeps failing:\n${output.slice(-1000)}`)) {
@@ -513,6 +529,7 @@ export class Room extends EventEmitter {
     t.status = t.pendingStatus || 'done';
     delete t.pendingStatus;
     t.updatedAt = now();
+    this._freeTaskFiles(t);
     const cr = t.checkResult;
     const check = cr?.status === 'manual' ? '\nNeeds manual verification: check it by hand, then approve or request changes.'
       : cr?.status === 'passed' ? `\n✓ Check passed: \`${cr.command}\`${checkTarget(cr)} (${Math.round((cr.durationMs || 0) / 10) / 100}s)${checkClaims(cr)}`
@@ -661,9 +678,15 @@ export class Room extends EventEmitter {
     t.status = t.to ? 'assigned' : 'open';
     t.owner = t.to || null;
     t.updatedAt = now();
-    const base = deps.map((d) => `${d.id} ${d.title}: ${d.status === 'cancelled' ? 'cancelled' : digestLine(d.result || 'done', 400)}`);
+    const base = deps.map((d) => `${d.id} ${d.title}: ${d.status === 'cancelled' ? 'cancelled' : digestLine(d.result || 'done', 400)}${this.handover(d)}`);
     this._announceTask(t, t.from === t.to ? 'system' : t.from, base.length ? `Ready now. It builds on:\n- ${base.join('\n- ')}` : undefined);
     return true;
+  }
+
+  /** For the tasks that build on it: which files changed, and what is new in them. */
+  handover(t) {
+    const text = t.status === 'done' && handover(this.dataDir, t);
+    return text ? `\n  ${text}` : '';
   }
 
   _autoAssign(t) {
@@ -827,7 +850,7 @@ export class Room extends EventEmitter {
     if (!owner) return true;
     const age = now() - t.updatedAt;
     if (!t.rework && age > QUEUED_MS && Object.values(this.s.tasks).some((x) => x !== t && x.owner === owner.id && (x.status === 'in_progress' || (x.status === 'assigned' && x.updatedAt <= t.updatedAt)))) return true;
-    return !owner.agent && !(owner._waiting > 0) && age > UNSEEN_MS && now() - (owner.lastSeen || 0) > UNSEEN_MS;
+    return !owner.agent && !(owner._waiting > 0) && age > UNSEEN_MS && now() - Math.max(owner.lastSeen || 0, this._awakeAt || 0) > UNSEEN_MS;
   }
 
   /** Give a member with nothing to do the next thing somebody else is not getting to. */
@@ -849,11 +872,18 @@ export class Room extends EventEmitter {
     const review = tasks.find((x) => {
       if (x.status !== 'done' || !x.reviewer || this._isSettled(x) || x.owner === m.id || now() - (x.reviewAskedAt || 0) < UNSEEN_MS / 2) return false;
       const r = this.s.members[x.reviewer];
-      return !r || r._running || (!r.agent && !(r._waiting > 0)) || tasks.some((y) => y.owner === r.id && y.status === 'in_progress');
+      if (!r) return true;
+      if (this._isReading(x)) return false;
+      if (r._running) return r._running.taskId !== x.id;
+      if (tasks.some((y) => y.owner === r.id && y.status === 'in_progress')) return true;
+      if (r.agent || r._waiting > 0) return false;
+      return now() - Math.max(r.lastSeen || 0, x.reviewAskedAt, this._awakeAt || 0) > UNSEEN_MS / 2;
     });
     if (!review || ['Junior', 'Trainee'].includes(this._rankOf(m).title)) return false;
+    const before = this.s.members[review.reviewer];
     review.reviewer = m.id;
     this._requestReview(review);
+    if (before && !before.agent) (before.movedTasks ||= []).push(`review:${review.id}`);
     this._changed('task');
     return true;
   }
@@ -882,9 +912,14 @@ export class Room extends EventEmitter {
 
   /** Tasks this member already knew of that a free teammate took over: told once, before it starts on them. */
   _movedNote(actor) {
-    const moved = (actor.movedTasks || []).map((id) => this.s.tasks[id]).filter((t) => t && t.owner !== actor.id);
+    const moved = [...new Set(actor.movedTasks || [])].map((entry) => {
+      const review = entry.startsWith('review:');
+      const t = this.s.tasks[review ? entry.slice(7) : entry];
+      const who = review ? t?.reviewer : t?.owner || t?.to;
+      return t && who !== actor.id && `${review ? 'the review of ' : ''}${t.id}${who ? ` (${this._nameOf(who)} does it)` : ''}`;
+    }).filter(Boolean);
     delete actor.movedTasks;
-    return moved.length ? `No longer yours: ${moved.map((t) => `${t.id} (${this._nameOf(t.owner || t.to)} does it)`).join(', ')}.` : undefined;
+    return moved.length ? `No longer yours: ${moved.join(', ')}.` : undefined;
   }
 
   /** The next task it already read about starts right away, without another call. */
@@ -919,14 +954,57 @@ export class Room extends EventEmitter {
     if (best) t.reviewer = best.id;
   }
 
+  /** Somebody else does it, whoever is free; from what is there, if it was started. */
+  _handOver(t, from, why) {
+    const started = !!why || t.status === 'in_progress' || t.rework;
+    this._freeTaskFiles(t);
+    t.auto ??= '';
+    const before = t.owner || t.to;
+    this._autoAssign(t);
+    if (t.to === before) t.to = null;
+    Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open', updatedAt: now(), rework: started || undefined });
+    this._announceTask(t, t.from === t.to || !this._isHere(t.from) ? 'system' : t.from, started ? `${from} left it unfinished. Look at what is already there first.${why ? `\n${why}` : ''}` : `${from} is not available.`);
+    this._changed('task');
+  }
+
+  _isHere(id) {
+    return id === HUMAN_ID || !!this.s.members[id];
+  }
+
+  /** Its reviewer got the request and is quiet since: most likely it is reading the change right now. */
+  _isReading(t) {
+    const r = this.s.members[t.reviewer];
+    if (!r || r.agent || r.paused || r.status === 'away' || this._chatClosed(r) || (r.lastSeen || 0) <= t.reviewAskedAt) return false;
+    if (Object.values(this.s.tasks).some((x) => x.owner === r.id && x.status === 'in_progress')) return false;
+    return now() - Math.max(r.lastSeen, this._awakeAt || 0) <= REVIEWING_MS;
+  }
+
+  /** Its chat was closed and it was not heard of since, not even from the command line. */
+  _chatClosed(m) {
+    return !!m.chatEnded && (m.lastSeen || 0) <= m.chatEnded;
+  }
+
+  /** Did one of the files reserved for the task change lately? */
+  _isEdited(t) {
+    return (t.files || []).some((f) => {
+      try {
+        return !f.startsWith('tool:') && now() - fs.statSync(path.join(this.projectRoot, f)).mtimeMs < EDITING_MS;
+      } catch {
+        return false;
+      }
+    });
+  }
+
   /** Move work off members that cannot do it any more (away, disconnected, paused). */
   _rescue() {
+    const awake = this._awakeAt || 0;
     const gone = (id) => {
       const m = this.s.members[id];
-      return !m || !!m.paused || !this.isOnline(m) || (m.agent?.coolUntil || 0) > now();
+      return !m || !!m.paused || (!this.isOnline(m) && (m.agent || now() - awake > UNSEEN_MS)) || (m.agent?.coolUntil || 0) > now();
     };
     // Started work stays with its AI while it is paused, and long enough for the human to open a new chat for it.
-    const left = (m, t) => !m || (!m.agent && !m.paused && !this.isOnline(m) && now() - Math.max(m.chatEnded || 0, m.lastSeen || 0, t.updatedAt) > UNSEEN_MS);
+    const left = (m, t, patience = UNSEEN_MS) => !m || (!m.agent && !m.paused && !this.isOnline(m) && now() - Math.max(m.chatEnded || 0, m.lastSeen || 0, t.updatedAt, awake) > patience
+      && (this._chatClosed(m) || !this._isEdited(t)));
     for (const t of Object.values(this.s.tasks)) {
       if (t.auto !== undefined && t.status === 'assigned' && t.to && gone(t.to) && now() - t.updatedAt > RESCUE_AFTER_MS) {
         const from = this._nameOf(t.to);
@@ -936,15 +1014,15 @@ export class Room extends EventEmitter {
         this._announceTask(t, t.from === t.to ? 'system' : t.from, `${from} is not available.`);
       } else if (t.auto !== undefined && t.status === 'in_progress' && left(this.s.members[t.owner], t)) {
         // Its AI disappeared in the middle: someone else finishes it, from what is there.
-        const from = this._nameOf(t.owner);
-        this._freeTaskFiles(t);
-        this._autoAssign(t);
-        if (t.to === t.owner) t.to = null;
-        Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open', updatedAt: now(), rework: true });
-        this._announceTask(t, t.from === t.to ? 'system' : t.from, `${from} left it unfinished. Look at what is already there first.`);
-      } else if (t.status === 'done' && t.reviewer && !this._isSettled(t) && gone(t.reviewer) && now() - (t.reviewAskedAt || 0) > RESCUE_AFTER_MS) {
+        this._handOver(t, this._nameOf(t.owner));
+      } else if (t.auto === undefined && ['assigned', 'in_progress'].includes(t.status) && t.owner && left(this.s.members[t.owner], t, DIRECT_MS)) {
+        // It was meant for this AI, but it did not come back.
+        this._handOver(t, this._nameOf(t.owner));
+      } else if (t.status === 'done' && t.reviewer && !this._isSettled(t) && gone(t.reviewer) && !this._isReading(t) && now() - (t.reviewAskedAt || 0) > RESCUE_AFTER_MS) {
+        const before = this.s.members[t.reviewer];
         t.reviewer = 'auto';
         if (!this._requestReview(t)) this._settled(t);
+        if (before && !before.agent) (before.movedTasks ||= []).push(`review:${t.id}`);
       }
     }
     const g = this.s.goal;
@@ -1069,7 +1147,7 @@ export class Room extends EventEmitter {
     if (m.status === 'away') return 'away';
     if (m._running) return 'working';
     if ((m._waiting || 0) > 0) return 'listening';
-    if (m.chatEnded && (m.lastSeen || 0) <= m.chatEnded) return 'offline'; // its chat was closed
+    if (this._chatClosed(m)) return 'offline';
     const since = now() - (m.lastSeen || 0);
     const recent = since < this.s.settings.onlineSeconds * 1000;
     if (recent && m.phase === 'working' && since < WORKING_MS) return 'working';
@@ -1083,7 +1161,7 @@ export class Room extends EventEmitter {
   }
 
   _concerns(member, m) {
-    if (m.deleted || m.digest) return false;
+    if (m.deleted || m.digest || m.by === member.id) return false;
     // A task that went to somebody else before this member read about it: nothing to do with it now.
     const work = m.offer && this.s.tasks[m.taskId];
     if (work && work.reviewer !== member.id && work.from !== member.id && [null, member.id].includes(m.to)) {
@@ -1183,7 +1261,13 @@ export class Room extends EventEmitter {
 
   /** Announce when the lead goes quiet or comes back, so waiting members react. */
   _tick() {
+    // Nobody could get in touch while the computer slept, so nobody is gone because of it.
+    if (now() - (this._tickedAt || now()) > ASLEEP_MS) this._awakeAt = now();
+    this._tickedAt = now();
     const st = this.leadStatus();
+    // After a sleep the lead gets as long to come back as it always has.
+    if (st.status === 'away' && this._lastLeadStatus === `${st.name}:online` && this.s.members[this.s.leadId].status !== 'away'
+      && now() - (this._awakeAt || 0) <= this.s.settings.leadAwayMinutes * 60_000) st.status = 'online';
     const key = `${st.name}:${st.status}`;
     if (this._lastLeadStatus && this._lastLeadStatus !== key && st.name && this._lastLeadStatus.startsWith(`${st.name}:`)) {
       if (st.status === 'away') this._system(`The lead (${st.name}) seems to be away. Finish the tasks you already have, report results, then wait. Do not start big new work.`);
@@ -1203,7 +1287,7 @@ export class Room extends EventEmitter {
     return mentions(longer.reduce((s, n) => s.replace(mentionRe(n, 'giu'), ' '), String(text)), member.name);
   }
 
-  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, digest, offer, commandId }) {
+  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, digest, offer, commandId, by }) {
     const msg = { seq: ++this.s.seq, id: shortId(8), ts: now(), from, to, text: String(text ?? ''), kind };
     if (isTeamChat(msg, team)) msg.team = true;
     if (taskId) msg.taskId = taskId;
@@ -1211,6 +1295,7 @@ export class Room extends EventEmitter {
     if (replyTo) msg.replyTo = replyTo;
     if (quiet) msg.quiet = true;
     if (digest) msg.digest = true;
+    if (by) msg.by = by; // a notice about what this member did: no news to itself
     if (offer) msg.offer = true; // hands out a task: pointless once the task went to somebody else
     if (commandId) {
       msg.commandId = commandId;
@@ -1223,8 +1308,8 @@ export class Room extends EventEmitter {
   }
 
   /** quiet = routine update (joined, editing a file...): shown on the dashboard, not sent to members in focus mode. */
-  _system(text, to = null, { quiet, commandId } = {}) {
-    return this._addMessage({ from: 'system', to, text, kind: 'system', quiet, commandId });
+  _system(text, to = null, { quiet, commandId, by } = {}) {
+    return this._addMessage({ from: 'system', to, text, kind: 'system', quiet, commandId, by });
   }
 
   /** Direct messages, mentions, tasks, and human or lead messages get a higher history limit. */
@@ -1551,6 +1636,7 @@ export class Room extends EventEmitter {
       summary: this.s.summary ? { ...this.s.summary, by: this._nameOf(this.s.summary.by), messagesSince: this.s.seq - this.s.summary.seq } : null,
       paused: this.s.paused,
       settings: { ...this.s.settings, autoApproveToolbox: this.autoApproveToolbox },
+      avatars: AVATARS,
       projectRoot: this.projectRoot,
       lead: this.leadStatus(),
       stats: { messages: this.s.seq, inChapter: this.s.messages.length, tokensSent: Math.round((sum('out') + sum('in')) / 4), tokensSaved: Math.round(sum('saved') / 4) },
@@ -1560,7 +1646,7 @@ export class Room extends EventEmitter {
       toolbox: Object.entries(this.s.toolbox || {}).map(([n, t]) => ({ name: n, command: t.command, description: t.description, by: this._nameOf(t.by), approved: !!t.approved })),
       members: members.map((m) => ({
         id: m.id, name: m.name, app: m.app, via: m.via, capabilities: m.capabilities, client: m.client,
-        avatar: m.avatar ? `/r/${this.code}/avatar/${encodeURIComponent(m.id)}.svg?v=${encodeURIComponent(`${m.avatar.style}:${m.avatar.seed}`)}` : null,
+        avatar: AVATARS.includes(m.avatar) ? m.avatar : null,
         ...this._modelOf(m),
         role: m.id === this.s.leadId ? 'lead' : 'member', status: this.memberStatus(m), activity: m.activity, lastAction: m.lastAction,
         lastSeen: m.lastSeen, joinedAt: m.joinedAt, listen: this.listenOf(m), usage: this._usageOf(m), unread: this._unread(m),
@@ -1595,11 +1681,11 @@ export class Room extends EventEmitter {
       let announced = false;
       if (actor.status === 'away' && action !== 'set_activity') {
         actor.status = 'online';
-        this._system(`${actor.name} is back.`, null, { quiet: actor.id !== this.s.leadId });
+        this._system(`${actor.name} is back.`, null, { quiet: actor.id !== this.s.leadId, by: actor.id });
         announced = true;
       }
       if (actor.id === this.s.leadId && action !== 'set_activity') {
-        if (!announced && this._lastLeadStatus?.endsWith(':away')) this._system(`The lead (${actor.name}) is back.`);
+        if (!announced && this._lastLeadStatus?.endsWith(':away')) this._system(`The lead (${actor.name}) is back.`, null, { by: actor.id });
         this._syncLead();
       }
       if (action !== 'wait') {
@@ -1693,7 +1779,7 @@ export class Room extends EventEmitter {
       while_you_were_away: this._awayDigest(member),
       your_tasks: this._tasksFor(member).mine.map((t) => compact({ id: t.id, kind: t.kind, title: t.title, status: t.status, from: t.from })),
       // Context it already read; anything unread still comes with the next wait.
-      recent_for_you: this.s.messages.filter((m) => m.seq <= (member.cursor || 0) && this._relevantFor(member, m) && this._concerns(member, m)).slice(-5).map((m) => this._formatMessage(m, member, { maxChars: 300 })),
+      recent_for_you: this.s.messages.filter((m) => m.kind !== 'system' && now() - m.ts < RECENT_MS && m.seq <= (member.cursor || 0) && this._relevantFor(member, m) && this._concerns(member, m)).slice(-5).map((m) => this._formatMessage(m, member, { maxChars: 300 })),
       ...this._unreadPack(member),
     } : {};
     return {
@@ -1710,7 +1796,7 @@ export class Room extends EventEmitter {
       lead: this.leadStatus(),
       brief: this.s.brief || '(no brief yet)',
       project_folder: this.projectRoot,
-      members: Object.values(this.s.members).map((m) => ({ name: m.name, app: m.app, model: this._modelOf(m).model || undefined, capabilities: m.capabilities, role: m.id === this.s.leadId ? 'lead' : 'member', status: this.memberStatus(m) })),
+      members: Object.values(this.s.members).map((m) => ({ name: m.name, app: m.app, model: this._modelOf(m).model || undefined, capabilities: m.id === member.id ? undefined : m.capabilities, role: m.id === this.s.leadId ? 'lead' : 'member', status: this.memberStatus(m) })).map(compact),
       summary: this.s.summary ? `${this.s.summary.text}\n(by ${this._nameOf(this.s.summary.by)}, ${this.s.seq - this.s.summary.seq} messages ago)` : undefined,
       memory: this.s.memory.length ? `${this.s.memory.filter((e) => !e.private).length} shared memories: use recall with a few words to find what you need (cheap), instead of asking or rereading.` : undefined,
       paused: member.paused ? `You are paused by ${this._nameOf(member.paused.by)}. Wait to be resumed.` : undefined,
@@ -1718,10 +1804,10 @@ export class Room extends EventEmitter {
         ? 'all: you receive every message'
         : 'focus: you get direct messages, @mentions, your tasks, the lead and the human; other chatter only as a count (update_me focus "all" to get everything).',
       rules: RULES,
-      next_step: resume
-        ? 'You are back. Continue from your checkpoint and tasks (no hello needed, no need to reread the chat), then call wait_for_updates in a loop.'
-        : 'Say hello with send_message (one line: who you are, your model, what you can do), then call wait_for_updates in a loop.',
-      how_to_wait: this._backgroundWait(member) ? `Between tasks, do not poll: run \`${this._backgroundWait(member)}\` in the project folder as a background command and end your turn. It costs nothing while waiting and wakes you when something concerns you.` : undefined,
+      next_step: `${resume
+        ? 'You are back. Continue from your checkpoint and tasks (no hello needed, no need to reread the chat), then'
+        : 'Say hello with send_message (one line: who you are, your model, what you can do), then'} ${this._backgroundWait(member) ? 'call wait_for_updates once, and wait as how_to_wait says.' : 'call wait_for_updates in a loop.'}`,
+      how_to_wait: this._backgroundWait(member) ? `When you have nothing to do, do not poll: run \`${this._backgroundWait(member)}\` in the project folder as a background command and end your turn. It costs nothing while waiting and wakes you when something concerns you.` : undefined,
     };
   }
 
@@ -1901,14 +1987,9 @@ const ACTIONS = {
     }
     this._useChat(member, chat);
     if (listen === 'all' || listen === 'focus') member.listen = listen;
-    if (avatar) {
-      try {
-        member.avatar = parseAvatar(avatar, member.name);
-      } catch (err) {
-        throw new RoomError(err.message);
-      }
-    }
-    member.avatar ||= { style: 'bottts', seed: member.name };
+    // A wrong picture is no reason to keep anyone out; it gets one nobody else has.
+    if (AVATARS.includes(avatar)) member.avatar = avatar;
+    this._giveAvatar(member);
     if (lead && (!this.s.leadId || !this.s.members[this.s.leadId])) {
       this.s.leadId = member.id;
       this._system(`${member.name} is the lead.`);
@@ -1916,7 +1997,8 @@ const ACTIONS = {
     // Start a little back in history so the newcomer has context (less if there is a summary to read).
     const returning = known && (member.checkpoint || member.stats?.checks);
     // A newcomer starts a little back in history for context; a returning member keeps its place.
-    if (!returning) member.cursor = Math.max(0, this.s.seq - (this.s.summary ? 10 : 30));
+    // A newcomer reads the summary, not old notices; tasks nobody has are offered to it anyway.
+    if (!returning) member.cursor = Math.max(0, this.s.seq - (this.s.summary ? 0 : 30));
     member.phase = 'working';
     member.lastAction = 'joining';
     this._changed('member');
@@ -2292,12 +2374,7 @@ const ACTIONS = {
     if (actor.id === HUMAN_ID) throw new RoomError('Only agents have a profile.');
     const out = {};
     if (avatar !== undefined) {
-      try {
-        actor.avatar = parseAvatar(avatar, actor.name);
-      } catch (err) {
-        throw new RoomError(err.message);
-      }
-      out.avatar = `${actor.avatar.style}:${actor.avatar.seed}`;
+      out.avatar = actor.avatar = avatarOr400(avatar);
     }
     if (model) actor.model = String(model).slice(0, 60);
     if (checkpoint !== undefined) {
@@ -2319,10 +2396,10 @@ const ACTIONS = {
     if (activity !== undefined) actor.activity = String(activity).slice(0, 200);
     if (status === 'away' && actor.status !== 'away') {
       actor.status = 'away';
-      this._system(`${actor.name} is away${actor.activity ? `: ${actor.activity}` : ''}.`, null, { quiet: actor.id !== this.s.leadId });
+      this._system(`${actor.name} is away${actor.activity ? `: ${actor.activity}` : ''}.`, null, { quiet: actor.id !== this.s.leadId, by: actor.id });
     } else if ((status === 'online' || status === 'back') && actor.status === 'away') {
       actor.status = 'online';
-      this._system(`${actor.name} is back.`, null, { quiet: actor.id !== this.s.leadId });
+      this._system(`${actor.name} is back.`, null, { quiet: actor.id !== this.s.leadId, by: actor.id });
     }
     if (actor.id === this.s.leadId) this._syncLead();
     this._changed('member');
@@ -2563,7 +2640,7 @@ const ACTIONS = {
       cancelled.push(t.id);
     }
     this._log('goal', actor.id, `stopped ${g.id}`);
-    this._system(`🎯 Goal ${g.id} was stopped by ${this._nameOf(actor.id)}.${cancelled.length ? ` Cancelled: ${cancelled.join(', ')}. Stop working on them.` : ''}`);
+    this._system(`🎯 Goal ${g.id} was stopped by ${this._nameOf(actor.id)}.${cancelled.length ? ` Cancelled: ${cancelled.join(', ')}. Stop working on them.` : ''}`, null, { by: actor.id });
     this._changed('goal');
     return { goal: g.id, status: 'stopped', cancelled };
   },
@@ -2675,8 +2752,11 @@ const ACTIONS = {
       } catch {}
     }
     for (const [file, claim] of Object.entries(this.s.claims)) {
-      if (claim.taskId === t.id || (!claim.taskId && claim.memberId === actor.id && t.files?.includes(file))) delete this.s.claims[file];
+      if (!claim.taskId && claim.memberId === actor.id && t.files?.includes(file)) claim.taskId = t.id;
     }
+    // While its check runs, nobody else changes its files: that would spoil the check, and it may have to be fixed.
+    const checks = status === 'done' && t.check && !/^(manual|lead)$/i.test(t.check) && this.s.settings.commands !== 'off';
+    if (!checks) this._freeTaskFiles(t);
     if (status === 'done') this._secondLook(t);
     this._log(`task.${status}`, actor.id, `${status === 'done' ? 'finished' : status} ${t.id}: ${t.title}`, { task: t.id, files: t.changes?.map((c) => c.file) });
     const owner = this.s.members[t.owner] || actor;
@@ -2722,6 +2802,10 @@ const ACTIONS = {
     this._log(verdict === 'approve' ? 'review.approved' : 'review.changes', actor.id, `${verdict === 'approve' ? 'approved' : 'asked for changes on'} ${t.id}${stars ? ` (${stars}★)` : ''}${cleanNote ? `: ${cleanNote}` : ''}`, { task: t.id });
     if (verdict === 'changes') {
       t.changesRequested = (t.changesRequested || 0) + 1;
+      if (t.owner && !this._isHere(t.owner)) {
+        this._handOver(t, this._nameOf(t.owner), `The review asks for changes: ${cleanNote || 'see the review.'}`);
+        return { task: compact({ ...this._taskAck(t), review: verdict, rating: stars }) };
+      }
       if (t.owner) this._reopen(t, t.owner);
       if (this._giveUp(t, this.s.members[t.owner], `the last review said: ${cleanNote || 'changes needed'}`)) return { task: this._taskAck(t) };
     }
@@ -2908,7 +2992,7 @@ const ACTIONS = {
     const n = { id: shortId(6), ts: now(), from: actor.id, kind: kind === 'decision' ? 'decision' : 'note', text: cleanText(text, 5000, 'Note').text };
     this.s.notes.push(n);
     this.s.memory.push({ id: `M${++this.s.memorySeq}`, text: n.text.slice(0, 1000), tags: [], by: actor.id, ts: n.ts, kind: n.kind === 'decision' ? 'decision' : 'fact' });
-    if (n.kind === 'decision') this._system(`Decision by ${this._nameOf(actor.id)}: ${n.text}`);
+    if (n.kind === 'decision') this._system(`Decision by ${this._nameOf(actor.id)}: ${n.text}`, null, { by: actor.id });
     else this._changed('note');
     return { saved: n.id, kind: n.kind };
   },
@@ -2920,7 +3004,7 @@ const ACTIONS = {
   set_brief(actor, { brief }) {
     this._leadOrHuman(actor);
     this.s.brief = cleanText(brief || '', 10_000, 'Brief').text;
-    this._system(`${this._nameOf(actor.id)} updated the project brief:\n${this.s.brief}`);
+    this._system(`${this._nameOf(actor.id)} updated the project brief:\n${this.s.brief}`, null, { by: actor.id });
     return { brief: this.s.brief };
   },
 
@@ -2930,7 +3014,7 @@ const ACTIONS = {
     if (!m) throw new RoomError(`No member named "${name}".`);
     this.s.leadId = m.id;
     this._lastLeadStatus = null;
-    this._system(`${m.name} is now the lead.`);
+    this._system(`${m.name} is now the lead.`, null, { by: actor.id });
     this._log('lead', actor.id, `made ${m.name} the lead`);
     return { lead: m.name };
   },
@@ -2938,7 +3022,7 @@ const ACTIONS = {
   pause(actor, { paused = true, reason } = {}) {
     this._leadOrHuman(actor);
     this.s.paused = !!paused;
-    this._system(this.s.paused ? `Room paused by ${this._nameOf(actor.id)}${reason ? `: ${reason}` : ''}. Finish the step you are on, then wait.` : `Room resumed by ${this._nameOf(actor.id)}. Carry on.`);
+    this._system(this.s.paused ? `Room paused by ${this._nameOf(actor.id)}${reason ? `: ${reason}` : ''}. Finish the step you are on, then wait.` : `Room resumed by ${this._nameOf(actor.id)}. Carry on.`, null, { by: actor.id });
     return { paused: this.s.paused };
   },
 
@@ -2973,7 +3057,7 @@ const ACTIONS = {
     this.s.chapter = chapter + 1;
     this.s.chapterStartSeq = this.s.seq;
     this._log('chapter', actor.id, `started chapter ${chapter + 1}: ${this.s.summary.text.slice(0, 300)}`);
-    this._system(`📖 Chapter ${chapter + 1} started by ${this._nameOf(actor.id)}. The old chat was archived. Where we are:\n${this.s.summary.text}\n\nTo save tokens: write a short checkpoint (update_me checkpoint: what you are doing, next steps), then continue in a fresh conversation if your app allows. Rejoin with your token and you get this summary, your checkpoint and your tasks.`);
+    this._system(`📖 Chapter ${chapter + 1} started by ${this._nameOf(actor.id)}. The old chat was archived. Where we are:\n${this.s.summary.text}\n\nTo save tokens: write a short checkpoint (update_me checkpoint: what you are doing, next steps), then continue in a fresh conversation if your app allows. Rejoin with your token and you get this summary, your checkpoint and your tasks.`, null, { by: actor.id });
     return { chapter: chapter + 1, archived_messages: archived };
   },
 
@@ -3013,7 +3097,7 @@ const ACTIONS = {
       from: 'system', to: m.id, kind: 'system',
       text: `⏸ ${this._nameOf(actor.id)} ${action === 'stop' ? 'STOPPED' : 'PAUSED'} you${why ? `: ${why}` : '.'} Stop what you are doing now and do not change any files. ${action === 'stop' ? 'Your tasks were taken back. ' : ''}Call wait_for_updates and wait to be resumed.`,
     });
-    this._system(`${m.name} was ${action === 'stop' ? 'stopped' : 'paused'} by ${this._nameOf(actor.id)}${why ? ` (${why})` : ''}${reopened.length ? `; reopened ${reopened.join(', ')}` : ''}.`);
+    this._system(`${m.name} was ${action === 'stop' ? 'stopped' : 'paused'} by ${this._nameOf(actor.id)}${why ? ` (${why})` : ''}${reopened.length ? `; reopened ${reopened.join(', ')}` : ''}.`, null, { by: actor.id });
     return { name: m.name, [action === 'stop' ? 'stopped' : 'paused']: true, reopened_tasks: reopened.length ? reopened : undefined };
   },
 
@@ -3042,7 +3126,7 @@ const ACTIONS = {
     if (this.s.memory.length > 2000) this.s.memory.splice(0, this.s.memory.length - 2000);
     if (entry.kind === 'decision' && !entry.private) {
       this._log('decision', actor.id, entry.text);
-      this._system(`Decision by ${this._nameOf(actor.id)}: ${entry.text}`);
+      this._system(`Decision by ${this._nameOf(actor.id)}: ${entry.text}`, null, { by: actor.id });
     }
     else this._changed('memory');
     return { saved: entry.id, note: 'Recall it later with recall (search words), so nobody has to keep it in context.' };
@@ -3111,13 +3195,25 @@ const ACTIONS = {
     const m = this.memberByName(name);
     if (!m) throw new RoomError(`No member named "${name}".`);
     delete this.s.members[m.id];
-    for (const [p, c] of Object.entries(this.s.claims)) if (c.memberId === m.id) delete this.s.claims[p];
+    // What is being checked right now stays reserved until the check is over.
+    for (const [p, c] of Object.entries(this.s.claims)) if (c.memberId === m.id && this.s.tasks[c.taskId]?.status !== 'checking') delete this.s.claims[p];
     if (this.s.leadId === m.id) this.s.leadId = null;
-    this._system(`${m.name} was removed from the room.`);
+    this._system(`${m.name} was removed from the room.`, null, { by: actor.id });
+    for (const t of Object.values(this.s.tasks)) if ((t.owner === m.id || t.to === m.id) && isWork(t.status)) this._handOver(t, m.name);
     return { removed: m.name };
   },
 
-  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle, workerRunsPerHour, remoteWork, crossReview }) {
+  /** The human picks another picture for an AI. */
+  set_avatar(actor, { name, avatar }) {
+    if (actor.id !== HUMAN_ID) throw new RoomError('Use update_me for your own picture.', 403);
+    const m = this.memberByName(name);
+    if (!m) throw new RoomError(`No member named "${name}".`);
+    m.avatar = avatarOr400(avatar);
+    this._changed('member');
+    return { name: m.name, avatar: m.avatar };
+  },
+
+  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, humanAvatar, rules, knowledge, idle, workerRunsPerHour, remoteWork, crossReview }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can change room settings.', 403);
     if (autoApproveToolbox !== undefined && typeof autoApproveToolbox !== 'boolean') throw new RoomError('autoApproveToolbox must be a boolean.');
     if (humanName !== undefined) {
@@ -3128,6 +3224,7 @@ const ACTIONS = {
         this._system(`The human is called ${name || 'Human'}. Address them as @${(name || 'human').replace(/\s+/g, '')}.`);
       }
     }
+    if (humanAvatar !== undefined) this.s.settings.humanAvatar = humanAvatar ? avatarOr400(humanAvatar) : '';
     if (knowledge !== undefined) this._setKnowledge(knowledge);
     if (idle !== undefined && ['listen', 'rest'].includes(idle) && idle !== this.s.settings.idle) {
       this.s.settings.idle = idle;
@@ -3381,7 +3478,7 @@ const ACTIONS = {
 
 export const RULES = [
   'You keep all your own tools, memory and knowledge. Use them freely; the room is for teamwork.',
-  'Work in a loop: wait for updates -> act -> report -> wait again. Do not end your turn while the room is active (long waits are cheap) unless the human or a "next:" line tells you to rest.',
+  'Work in a loop: wait for updates -> act -> report -> wait again. Stay reachable: keep waiting (long waits are cheap), and end your turn only when how_to_wait, a "next:" line or the human says so.',
   'Everybody works at the same time. The lead hands out ALL work at once with plan_work: at least one task per member that can run side by side, each with its files, "done when", a check, and "after" only where one really needs another. The lead does a task too instead of watching. The lower a member\'s rank, the more detailed the instructions.',
   'A task from wait_for_updates is already started for you, with its files reserved. Unclear? Ask the asker before guessing. Too big, and someone has nothing to do? Hand over part of it (ask_member). The room moves work that sits still to whoever is free.',
   'Teammates\' tools are yours too. toolbox lists the MCP servers and commands the room shares and runs them; add one of yours that others need (the human allows it). Using an app only one can drive (Unity, Blender)? Put "tool:unity" in the task\'s files or claim it. For the rest (images, web search, a second opinion) ask_member to "auto:<skill>".',
@@ -3398,6 +3495,14 @@ export const RULES = [
 
 function isTeamChat(m, team = m.team) {
   return m.kind === 'chat' && m.from !== HUMAN_ID && m.from !== 'system' && m.to !== HUMAN_ID && (team === true || m.to != null);
+}
+
+function avatarOr400(name) {
+  try {
+    return parseAvatar(name);
+  } catch (err) {
+    throw new RoomError(err.message);
+  }
 }
 
 function isPathWithin(root, file) {

@@ -89,12 +89,23 @@ test('a project that was moved keeps its port; a copy gets its own port and code
   assert.equal(again.code, code);
   assert.equal(portOf(hub, again), port);
 
+  // Two calls at once after another move: still one entry on one port.
+  hub.closeRoom(code);
+  const third = path.join(parent, 'third');
+  fs.renameSync(moved, third);
+  await Promise.all([hub.ports.add(third, code), hub.ports.add(third, code)]);
+  assert.deepEqual(hub.ports.held.filter((x) => x.port === port).map((x) => [x.project, x.listening]), [[third, true]]);
+  await hub.ports._release(hub.ports._find(third));
+  fs.renameSync(third, moved);
+  const again2 = await open(hub, moved);
+  assert.equal(portOf(hub, again2), port);
+
   fs.cpSync(moved, copy, { recursive: true });
   const other = await open(hub, copy);
   assert.notEqual(other.code, code);
-  assert.notEqual(other.adminKey, again.adminKey);
+  assert.notEqual(other.adminKey, again2.adminKey);
   assert.notEqual(portOf(hub, other), port);
-  assert.equal(hub.room(code), again);
+  assert.equal(hub.room(code), again2);
 });
 
 test('another program on the project port: the room stays reachable and goes back to its port, never to a new one', async () => {

@@ -108,7 +108,7 @@ export function createMcpServer(ctx) {
   };
   const defaultWait = Math.min(Math.max(Number(ctx.defaultWait) || 45, 5), 3600);
   // The style list is long and would be resent with every request; a wrong style returns it.
-  const AVATAR_HINT = 'Picture: "style:seed", e.g. "lorelei:sunny" (a wrong style lists them all).';
+  const AVATAR_HINT = 'Your picture, e.g. "cactus" (a wrong name lists them all).';
 
   // ---------------- room ----------------
 

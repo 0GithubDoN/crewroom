@@ -73,12 +73,12 @@ async function seedRoom(hub, folderName, count) {
   const min = 60_000;
 
   const specs = [
-    { name: 'Claude', app: 'Claude Code', model: 'Opus 5.6', avatar: 'notionists:claude', lead: true, act: 'reviewing the cart' },
-    { name: 'Codex', app: 'Codex', model: 'GPT-6', avatar: 'bottts:codex', act: 'editing checkout.js' },
-    { name: 'Gemini', app: 'Gemini CLI', model: 'Gemini 4', avatar: 'lorelei:gemini', act: 'editing styles.css' },
-    { name: 'OpenCode', app: 'OpenCode', model: 'Qwen 3.5', avatar: 'shapes:oc', act: '', listen: true },
-    { name: 'DeepSeek', app: 'API', model: 'R2', avatar: 'bottts:ds', act: 'reading prices.js' },
-    { name: 'Perplexity', app: 'API', model: 'Sonar', avatar: 'shapes:perp', offline: true },
+    { name: 'Claude', app: 'Claude Code', model: 'Opus 5.6', avatar: 'capybara', lead: true, act: 'reviewing the cart' },
+    { name: 'Codex', app: 'Codex', model: 'GPT-6', avatar: 'gamepad', act: 'editing checkout.js' },
+    { name: 'Gemini', app: 'Gemini CLI', model: 'Gemini 4', avatar: 'bat', act: 'editing styles.css' },
+    { name: 'OpenCode', app: 'OpenCode', model: 'Qwen 3.5', avatar: 'octopus', act: '', listen: true },
+    { name: 'DeepSeek', app: 'API', model: 'R2', avatar: 'toaster', act: 'reading prices.js' },
+    { name: 'Perplexity', app: 'API', model: 'Sonar', avatar: 'moth', offline: true },
   ].slice(0, count);
   const members = {};
   for (const sp of specs) {
@@ -267,7 +267,8 @@ try {
         return { vw, scrollW: document.documentElement.scrollWidth, wide, cut, low: [...new Set(low)].slice(0, 8), title: document.title, now: document.querySelector('.bar.on') ? 1 : 0 };
       })()`);
       const shotName = `${c.name}-${theme}.png`;
-      await evalJs('Promise.all([...document.images].map((i) => i.decode().catch(() => {})))');
+      // A background tab may never report a picture as decoded: do not wait for that forever.
+      await evalJs('Promise.race([Promise.all([...document.images].map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 1500))])');
       const shot = await cdp('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(outDir, shotName), Buffer.from(shot.data, 'base64'));
       const issues = [];
@@ -344,8 +345,10 @@ export default async ({ kind, prompt }) => {
     await step('save settings', async () => {
       await click('#menu [data-do=settings]');
       await fill('#dlg [name=humanName]', 'Sam');
+      await click('#dlg [name=humanAvatar][value=cat]');
       await click('#dlg button.main');
       await until('the name', () => room.s.settings.humanName === 'Sam');
+      await until('the picture', () => room.s.settings.humanAvatar === 'cat');
     });
     await step('share an MCP server, allow one an AI asks for, stop sharing', async () => {
       fs.writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'walk-one': FAKE_MCP, 'walk-two': FAKE_MCP } }));
@@ -365,6 +368,14 @@ export default async ({ kind, prompt }) => {
       await until('one server', () => evalJs('document.querySelectorAll("#serverBox [data-tool-del]").length === 1'));
       if (!await page((p) => document.querySelector('#menu').textContent.includes(`always on port ${p}`), hub.links(room).port)) throw new Error('the menu does not name the port');
       await click('[data-tab=tasks]');
+    });
+    await step('give an AI another picture', async () => {
+      await click('#sheet .who');
+      await click('#panel [data-avatar]');
+      await click('#dlg [name=avatar][value=cactus]');
+      await click('#dlg button.main');
+      await until('the new picture', () => Object.values(room.s.members).some((m) => m.avatar === 'cactus'));
+      await click('#panel [data-close-panel]');
     });
     await step('pause, resume and remove an AI', async () => {
       await click('.who');

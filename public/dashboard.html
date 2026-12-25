@@ -50,6 +50,7 @@
   button.main:hover { opacity: .88; }
   button.bad { color: var(--stop); }
   button.plain { border-color: transparent; padding: 6px 8px; }
+  button.pic { border: 0; padding: 0; background: none; border-radius: 50%; }
   button.plain:hover { background: var(--sheet-2); }
   button.link { border: 0; padding: 0; font-weight: inherit; font-size: inherit; line-height: inherit; text-decoration: underline; text-underline-offset: 2px; background: none; }
   button:disabled { opacity: .5; cursor: default; }
@@ -116,7 +117,7 @@
   .blank { padding: 22px 18px 24px; max-width: 68ch; }
   .blank p { margin: 6px 0 14px; color: var(--ink-2); }
 
-  .face { width: 34px; height: 34px; border-radius: 50%; background: color-mix(in oklab, var(--m, var(--ink-2)) 22%, var(--sheet)); color: var(--m, var(--ink)); display: inline-flex; align-items: center; justify-content: center; font: 600 13px/1 var(--din); flex: none; position: relative; }
+  .face { width: 34px; height: 34px; border-radius: 50%; background: color-mix(in oklab, var(--m, var(--ink-2)) 12%, var(--sheet)); color: var(--m, var(--ink)); display: inline-flex; align-items: center; justify-content: center; font: 600 13px/1 var(--din); flex: none; position: relative; }
   .face img { width: 100%; height: 100%; border-radius: 50%; }
   .face.s { width: 20px; height: 20px; font-size: 9px; }
   .face i { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--sheet); background: var(--ink-2); }
@@ -190,6 +191,12 @@
   .field { display: block; margin-top: 14px; }
   .field > span { display: block; font-weight: 600; margin-bottom: 5px; }
   .field > small { display: block; color: var(--ink-2); font-size: 12.5px; margin-top: 4px; }
+  fieldset.field { border: 0; padding: 0; min-width: 0; } .field > legend { font-weight: 600; margin-bottom: 5px; padding: 0; }
+  .avatars { display: flex; flex-wrap: wrap; gap: 6px; }
+  .avatars label { position: relative; width: 58px; height: 58px; border-radius: 50%; padding: 3px; cursor: pointer; }
+  .avatars input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+  .avatars img, .avatars .face { width: 52px; height: 52px; border-radius: 50%; display: flex; }
+  .avatars label:hover { background: var(--line); } .avatars label:has(:checked) { box-shadow: inset 0 0 0 2px var(--ink); } .avatars label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
   .field.tick { display: grid; grid-template-columns: 16px 1fr; gap: 9px; }
   .field.tick > span { margin: 0; font-weight: 500; } .field.tick > small { grid-column: 2; margin: 0; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
@@ -310,7 +317,8 @@ const isYou = (name) => !name || [you(), 'Human', 'human'].includes(name);
 const initials = (name) => { const w = String(name || '?').trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)); };
 function face(name, { small = false, status = false } = {}) {
   const m = member(name);
-  return `<span class="face${small ? ' s' : ''}" style="${colour(m)}" title="${esc(name)}">${m?.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(!isYou(name) ? initials(name) : state.settings.humanName ? initials(you()) : 'You')}${status && m ? `<i class="${m.status}"></i>` : ''}</span>`;
+  const picture = m ? m.avatar : isYou(name) && state.settings.humanAvatar;
+  return `<span class="face${small ? ' s' : ''}" style="${colour(m)}" title="${esc(name)}">${picture ? `<img src="${base}/avatar/${esc(picture)}" alt="">` : esc(!isYou(name) ? initials(name) : state.settings.humanName ? initials(you()) : 'You')}${status && m ? `<i class="${m.status}"></i>` : ''}</span>`;
 }
 const STATUS = { working: 'Working', listening: 'Waiting for work', idle: 'Idle', away: 'Away', offline: 'Not connected' };
 const RUNNING = ['planning', 'working', 'checking', 'verifying'];
@@ -476,7 +484,7 @@ function renderSheet() {
     return;
   }
   const now = Date.now();
-  const ended = (t) => (OPEN(t) ? now : t.endedAt || Date.parse(t.updated));
+  const ended = (t) => (OPEN(t) && t.status !== 'blocked' ? now : t.endedAt || Date.parse(t.updated));
   const worked = state.tasks.filter((t) => t.startedAt && t.owner);
   const recent = worked.filter((t) => ended(t) > now - SPANS.at(-1));
   const from = Math.min(...recent.map((t) => t.startedAt), now - 60_000);
@@ -608,12 +616,15 @@ function renderFeed() {
   for (const m of list) {
     const d = new Date(m.time).toDateString();
     if (d !== day) { day = d; const k = `d${d}`; if (!nodes.has(k)) nodes.set(k, Object.assign(document.createElement('div'), { className: 'day', textContent: d === new Date().toDateString() ? 'Today' : new Date(m.time).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) })); want.push(nodes.get(k)); }
-    const sig = JSON.stringify([m.seenBy, m.reactions, m.deleted]);
+    const sig = JSON.stringify([m.seenBy, m.reactions, m.deleted, member(m.from)?.avatar, m.fromId === 'human' && state.settings.humanAvatar]);
     let n = nodes.get(m.seq);
     if (!n || n._sig !== sig) { const open = n && !n.querySelector('.body.short') && n.querySelector('[data-more]'); const fresh = messageNode(m); fresh._sig = sig; fresh.dataset.seq = m.seq; if (open) fresh.querySelector('[data-more]')?.click(); n?.replaceWith(fresh); n = fresh; nodes.set(m.seq, n); }
     want.push(n);
   }
   if (!list.length) { const e = nodes.get('none') || Object.assign(document.createElement('div'), { className: 'note' }); e.textContent = q ? 'No message matches.' : 'Nothing said yet. What the team tells you shows up here.'; nodes.set('none', e); want.push(e); }
+  // The AIs talking among themselves is not silence: say how much there is since the last message shown.
+  const between = all ? 0 : messages.filter((m) => m.kind === 'chat' && m.team && !m.deleted && m.seq > (list.at(-1)?.seq || 0)).length;
+  if (between) { const e = nodes.get('between') || Object.assign(document.createElement('div'), { className: 'day' }); e.innerHTML = `<button class="link" data-do="showAll">${plural(between, 'message')} between the AIs since then</button>`; nodes.set('between', e); want.push(e); }
   const keep = new Set(want);
   for (const n of [...feed.childNodes]) if (!keep.has(n)) n.remove();
   let at = feed.firstChild;
@@ -684,24 +695,30 @@ function view(v) { document.body.dataset.view = v; document.querySelectorAll('[d
 
 // ---------------- dialogs ----------------
 /** Asks with a form. Gives the values, or null when cancelled. fields: [{ name, label, type, value, note, options, ... }] */
+/** Pictures to choose from; taken: who has it already. */
+function avatars(name, value, none) {
+  const taken = new Map(state.members.map((m) => [m.avatar, m.name]));
+  return `<div class="avatars">${none ? `<label title="${esc(none)}"><input type="radio" name="${name}" value="" ${value ? '' : 'checked'}><span class="face">${esc(initials(you()))}</span></label>` : ''}${state.avatars.map((a) => `<label title="${esc(a)}${taken.has(a) && a !== value ? `, also ${esc(taken.get(a))}` : ''}"><input type="radio" name="${name}" value="${esc(a)}" aria-label="${esc(a)}" ${a === value ? 'checked' : ''}><img src="${base}/avatar/${esc(a)}" alt="" loading="lazy"></label>`).join('')}</div>`;
+}
 function ask({ title, text = '', fields = [], ok = 'OK', bad = false, extra = '' }) {
   const input = (f) => {
     const a = `name="${f.name}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder || '')}"`;
     if (f.type === 'area') return `<textarea ${a} rows="${f.rows || 4}">${esc(f.value)}</textarea>`;
     if (f.type === 'select') return `<select ${a}>${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    if (f.type === 'avatar') return avatars(f.name, f.value, f.none);
     if (f.type === 'tick') return `<input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''}>`;
     return `<input type="${f.type || 'text'}" ${a} value="${esc(f.value)}" ${f.type === 'number' ? `min="${f.min}" max="${f.max}"` : ''} ${f.type === 'file' ? 'multiple' : ''}>`;
   };
   const d = $('dlg');
   d.className = '';
   d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${text ? `<p class="soft" style="margin-top:6px;white-space:pre-line">${esc(text)}</p>` : ''}
-    ${fields.map((f) => (f.type === 'tick' ? `<label class="field tick">${input(f)}<span>${esc(f.label)}</span>${f.note ? `<small>${esc(f.note)}</small>` : ''}</label>` : `<label class="field"><span>${esc(f.label)}</span>${input(f)}${f.note ? `<small>${esc(f.note)}</small>` : ''}</label>`)).join('')}
+    ${fields.map((f) => (f.type === 'tick' ? `<label class="field tick">${input(f)}<span>${esc(f.label)}</span>${f.note ? `<small>${esc(f.note)}</small>` : ''}</label>` : f.type === 'avatar' ? `<fieldset class="field"><legend>${esc(f.label)}</legend>${input(f)}</fieldset>` : `<label class="field"><span>${esc(f.label)}</span>${input(f)}${f.note ? `<small>${esc(f.note)}</small>` : ''}</label>`)).join('')}
     <div class="buttons">${extra}<button value="" formnovalidate>Cancel</button><button class="main" value="ok">${esc(ok)}</button></div></form>`;
   d.returnValue = '';
   d.showModal();
   if (!fields.length) d.querySelector('button.main').focus();
   return new Promise((resolve) => {
-    const values = () => Object.fromEntries(fields.map((f) => { const el = d.querySelector(`[name="${f.name}"]`); return [f.name, f.type === 'tick' ? el.checked : f.type === 'file' ? [...el.files] : el.value.trim()]; }));
+    const values = () => Object.fromEntries(fields.map((f) => { const el = d.querySelector(f.type === 'avatar' ? `[name="${f.name}"]:checked` : `[name="${f.name}"]`) || { value: '' }; return [f.name, f.type === 'tick' ? el.checked : f.type === 'file' ? [...el.files] : el.value.trim()]; }));
     d.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = e.submitter?.value === 'ok' ? values() : null; d.onclose = null; d.close(); resolve(v); };
     d.onclose = () => resolve(null); // Escape
   });
@@ -780,6 +797,7 @@ async function settings() {
     title: 'Settings', ok: 'Save settings', extra: '<button type="button" class="bad" data-do="stopRoom" style="margin-right:auto">Stop this room</button>',
     fields: [
       { name: 'humanName', label: 'Your name', value: s.humanName, placeholder: 'What the AIs call you' },
+      ...(state.avatars.length ? [{ name: 'humanAvatar', label: 'Your picture', type: 'avatar', value: s.humanAvatar, none: 'Your initials' }] : []),
       { name: 'rules', label: 'Rules every AI follows', type: 'area', value: s.rules, note: 'One per line. Put @Name in a line to make it for that AI only.', placeholder: 'Write tests for every change.' },
       { name: 'knowledge', label: 'Files every AI reads first', value: (s.knowledge || []).join(', '), placeholder: 'CLAUDE.md, docs/architecture.md' },
       { name: 'commands', label: 'When an AI asks to run a command here', type: 'select', value: s.commands, options: [['ask', 'Ask me each time'], ['auto', 'Run it without asking'], ['off', 'Never run it']], note: 'Your goal\'s own check always runs. Checks that an AI thinks up follow this setting.' },
@@ -849,6 +867,7 @@ const ACTIONS = {
     if ((state.servers || []).some((x) => x.name === v.name)) { if (await act('approve_tool', { name: v.name })) toast(`${v.name} is shared`); return; }
     if (await act('toolbox', { action: 'add', name: v.name })) toast(`${v.name} is shared`);
   },
+  showAll() { $('show').value = 'all'; stick = true; renderFeed(); },
   share() { $('files').dataset.share = '1'; $('files').click(); },
   async older() { const f = $('feed'); const h = f.scrollHeight; const r = await get(`history?before=${messages[0].seq}`); messages.unshift(...r.messages); stick = false; renderFeed(); f.scrollTop = f.scrollHeight - h; },
   async stopRoom() { $('dlg').close(); if (await sure('Stop this room?', 'The AIs are disconnected until you run crewroom start in the project again.', 'Stop room') && await post('stop')) location.href = '/'; },
@@ -896,7 +915,7 @@ function memberPanel() {
     a ? ['Used', `${plural(a.calls, 'run')}, ${ktok(a.tokensIn)} tokens in, ${ktok(a.tokensOut)} out${a.costUsd ? `, about $${a.costUsd.toFixed(2)}` : ''}`] : ['Room text', `about ${ktok(m.traffic.tokensIn + m.traffic.tokensOut)} tokens`],
     !a && m.unread && m.wakeable !== 'live' && ['Unread', plural(m.unread, 'message')],
   ].filter(Boolean);
-  put($('panel'), `<div style="${colour(m)}"><div class="row">${face(m.name, { status: true })}<div class="grow"><h2>${n}${m.role === 'lead' ? ', lead' : ''}</h2><p class="soft">${esc(doing(m))}${a?.runningSince ? `, for ${span(Date.now() - a.runningSince)}` : ''}</p></div>${closeButton}</div>
+  put($('panel'), `<div style="${colour(m)}"><div class="row">${state.avatars.length ? `<button type="button" class="pic" data-avatar="${n}" aria-label="Change the picture of ${n}" title="Change picture">${face(m.name, { status: true })}</button>` : face(m.name, { status: true })}<div class="grow"><h2>${n}${m.role === 'lead' ? ', lead' : ''}</h2><p class="soft">${esc(doing(m))}${a?.runningSince ? `, for ${span(Date.now() - a.runningSince)}` : ''}</p></div>${closeButton}</div>
     <div class="row wrap" style="margin-top:14px"><button class="main" data-write="${n}">Write to ${n}</button>${m.paused ? `<button data-control="resume" data-who="${n}">Resume</button>` : `<button data-control="pause" data-who="${n}">Pause</button><button data-control="stop" data-who="${n}">Stop</button>`}${m.role === 'lead' ? '' : `<button data-lead="${n}">Make lead</button>`}</div>
     ${a?.cli ? '<div class="sec"><h3>What it is doing</h3></div><pre class="live" id="live">Nothing yet</pre>' : ''}
     <div class="sec"><h3>About</h3></div><div class="lines">${facts.map(([k, v]) => `<div class="row" style="align-items:start"><span class="soft" style="width:90px">${k}</span><span class="grow">${v}</span></div>`).join('')}</div>
@@ -995,6 +1014,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.lead) return act('set_lead', { name: d.lead });
+  if (d.avatar) { const v = await ask({ title: `Picture of ${d.avatar}`, ok: 'Use this picture', fields: [{ name: 'avatar', label: 'Pictures', type: 'avatar', value: member(d.avatar)?.avatar }] }); if (v?.avatar && await act('set_avatar', { name: d.avatar, avatar: v.avatar })) refreshPanel(); return; }
   if (d.kick) { if (await sure(`Remove ${d.kick}?`, 'It leaves the room, and its open tasks go back to the team.', 'Remove') && await act('kick', { name: d.kick })) $('panel').close(); return; }
   if (d.merge) { const v = await ask({ title: `Merge ${d.merge} with another`, text: 'For an AI that joined twice. Its tasks and messages move to the one you choose.', ok: 'Merge', fields: [{ name: 'into', label: 'Merge into', type: 'select', options: state.members.filter((m) => m.name !== d.merge).map((m) => [m.name, m.name]) }] }); if (v?.into && await act('merge_member', { from: d.merge, into: v.into })) $('panel').close(); return; }
   if (d.fresh) return freshChat(d.fresh);

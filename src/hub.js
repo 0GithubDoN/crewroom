@@ -21,7 +21,7 @@ import { detectClis } from './workers.js';
 import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
-import { avatarSvg } from './avatars.js';
+import { avatarFile } from './avatars.js';
 import { buildStamp, homeDir, hubFile, readJson, writeJson, secret, normalizeCode, sameFolder, DEFAULT_PORT, PROJECT_DIR, VERSION } from './util.js';
 import { pauseHub } from './client.js';
 import { homeId, takeLock } from './lock.js';
@@ -523,10 +523,10 @@ export class Hub {
     }
 
     if (sub[0] === 'avatar' && sub[1]) {
-      const m = room.s.members[decodeURIComponent(sub[1].replace(/\.svg$/, ''))];
-      if (!m?.avatar) throw new RoomError('No avatar.', 404);
-      res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });
-      return res.end(avatarSvg(m.avatar));
+      const picture = avatarFile(sub[1]);
+      if (!picture) throw new RoomError('No avatar.', 404);
+      res.writeHead(200, { 'content-type': picture.type, 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });
+      return res.end(picture.data);
     }
 
     if (sub[0] === 'history') {
