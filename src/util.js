@@ -57,11 +57,22 @@ export function readJson(file, fallback = null) {
   }
 }
 
-export function writeJson(file, data, { mode, replacer } = {}) {
+export function writeJson(file, data, { mode, replacer, indent = 2 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, replacer, 2), mode ? { mode } : undefined);
-  fs.renameSync(tmp, file);
+  fs.writeFileSync(tmp, JSON.stringify(data, replacer, indent), mode ? { mode } : undefined);
+  // On Windows an antivirus or indexer can hold the file for a moment: try again before giving up.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(tmp, file);
+    } catch (err) {
+      if (attempt > 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 15);
+    }
+  }
 }
 
 export const secret = (bytes = 18) => randomBytes(bytes).toString('base64url');

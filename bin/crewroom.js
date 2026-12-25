@@ -10,9 +10,11 @@ import { homeDir, readJson, writeJson, normalizeCode, openInBrowser, VERSION, CL
 import { ensureHub, pauseHub, clearPause, stopHub, runningHub, hubApi, runningRoomLinks, findProjectRoot } from '../src/client.js';
 import { formatWait, formatMessage as fmtMsg, formatTask } from '../src/format.js';
 
-const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'check', 'force', 'team', 'dry-run', 'reconnect']);
+const BOOLEAN_FLAGS = new Set(['lead', 'all', 'json', 'decision', 'away', 'back', 'public', 'open', 'yes', 'y', 'list', 'off', 'new-code', 'help', 'h', 'remove', 'stdin', 'private', 'lite', 'resume', 'minimal', 'force', 'team', 'dry-run', 'reconnect']);
 
-function parseArgs(argv) {
+function parseArgs(argv, cmd) {
+  // "update --check" is a switch; everywhere else --check takes the command to run.
+  const isSwitch = (k) => BOOLEAN_FLAGS.has(k) || (k === 'check' && /^(update|upgrade)$/.test(cmd));
   const flags = {};
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -21,7 +23,7 @@ function parseArgs(argv) {
     if (a.startsWith('--') || (a.startsWith('-') && a.length === 2)) {
       const [k, inline] = a.replace(/^--?/, '').split(/=(.*)/s);
       if (inline !== undefined) flags[k] = inline;
-      else if (BOOLEAN_FLAGS.has(k)) flags[k] = true;
+      else if (isSwitch(k)) flags[k] = true;
       else flags[k] = argv[++i];
     } else pos.push(a);
   }
@@ -49,6 +51,17 @@ START A ROOM (in your project folder)
   crewroom start --new-code     new room code, everyone removed (if a link leaked)
   crewroom doctor               check that everything works
   crewroom update [--check]     update Crewroom to the latest version (--check: only look)
+
+LET IT WORK BY ITSELF (the hub starts the AIs; no chat window needed)
+  crewroom worker add claude-code [--count 3] [--model X] [--access read|edit|full]
+                                add AI workers. Also: codex, gemini-cli, opencode,
+                                claude-ollama --model <local model>, or command --command "my-ai --flag"
+                                edit (default): may change project files; full: may also run any command
+  crewroom worker               which workers are here, and which can be added
+  crewroom worker remove "Claude Code 2"
+  crewroom goal "what must be true in the end" [--check "npm test"] [--rounds 5]
+                                the team plans, works, reviews and checks until it is reached
+  crewroom goal                 how it is going          crewroom goal stop
 
 FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom join --name Claude --app "Claude Code" --caps "terminal,local-files" [--lead]
@@ -79,6 +92,7 @@ FOR AI AGENTS WITH A TERMINAL (run in the project folder)
   crewroom delete --as Claude 12                      delete your own message
   crewroom merge --as Claude "Claude 2" Claude        (lead) fold a dead duplicate into the real member
   crewroom ask ... --done-when "tests pass" --check "npm test" [--difficulty easy|normal|hard]
+               [--after T1,T2] [--reviewer auto|Name]      starts when those are done; reviewed before it counts
   crewroom review --as Claude T3 approve|changes [--rating 4] ["note"]   crewroom diff --as Claude T3
   crewroom log --as Claude [Codex | T3 | src/app.js]   the team ledger: who did what
   crewroom tool --as Codex add lint npm run lint [--desc "..."] | run lint | list | remove lint
@@ -205,8 +219,10 @@ function printLinks(l, { header = true } = {}) {
 function nextSteps(l) {
   console.log(`
 Next:
-  • Get a ready-to-paste prompt for each AI:  crewroom invite --name Gemini   (add --lead for the lead)
-    or click "Invite AI" on the dashboard. Short version: paste the code ${l.code} and say "join this room".
+  • Let AIs work by themselves:  crewroom worker add claude-code --count 2   then   crewroom goal "what must be true"
+    or use "Add an AI" and the goal box on the dashboard.
+  • Bring in an AI from its own app:  crewroom invite --name Gemini   prints the text to paste there.
+    Short version: paste the code ${l.code} and say "join this room".
   • AI apps not set up yet? Run once:  crewroom connect
   • ChatGPT or Claude.ai on the web?  Run:  crewroom public   (or use the button on the dashboard)
 Crewroom keeps running in the background. "crewroom stop" closes this room.`);
@@ -291,6 +307,9 @@ async function cmdHub(flags) {
     throw err;
   }
   if (flags.public) hub.setTunnel(true);
+  // One room's or one worker's mistake must not take every room down: write it to the log and go on.
+  process.on('unhandledRejection', (err) => hub.log(`unexpected error: ${err?.stack || err}`));
+  process.on('uncaughtException', (err) => hub.log(`unexpected error: ${err?.stack || err}`));
   const stop = () => hub.stop().then(() => process.exit(0));
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -416,6 +435,8 @@ async function cmdDoctor() {
       ok(false, err.message);
     }
   }
+  const { detectClis } = await import('../src/workers.js');
+  for (const c of await detectClis({ fresh: true })) if (!c.custom && c.problem !== 'not installed') ok(c.ok, `can work by itself: ${c.label}${c.ok ? ` (${c.version})` : ` ${c.problem}. Install: ${c.install}`}`);
   if (hub) {
     const { rooms } = await hubApi(hub, 'rooms', null, 'GET');
     ok(true, `${rooms.length} open room(s)${rooms.length ? `: ${rooms.map((r) => `${r.name} (${r.code})`).join(', ')}` : ''}`);
@@ -426,9 +447,63 @@ async function cmdDoctor() {
   for (const s of appStatus()) if (s.installed) ok(s.configured !== false, `${s.app.label}: ${s.configured === null ? 'installed (run "crewroom connect claude-code" to be sure)' : s.configured ? 'connected' : 'not connected (run "crewroom connect")'}`);
 }
 
+/** The human's own commands: the same calls the dashboard makes, with its key. */
+async function humanCall() {
+  const root = findProjectRoot();
+  if (!root) die('No room in this folder. Run "crewroom start" first.');
+  const links = await runningRoomLinks(await ensureHub(), root);
+  const url = new URL(links.dashboard);
+  const base = links.dashboard.replace(/\/dashboard\?.*$/, '');
+  return async (pathname, body) => {
+    const res = await fetch(`${base}/${pathname}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-admin-key': url.searchParams.get('key') }, body: body && JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) die(data.error || `the hub answered ${res.status}`);
+    return data;
+  };
+}
+
+async function cmdGoal(pos, flags) {
+  const call = await humanCall();
+  const text = pos.join(' ').trim();
+  if (text === 'stop') {
+    const r = await call('api/stop_goal', {});
+    return console.log(`Goal ${r.goal} stopped.${r.cancelled.length ? ` Cancelled: ${r.cancelled.join(', ')}.` : ''}`);
+  }
+  if (text) {
+    const r = await call('api/set_goal', { text, check: flags.check, max_rounds: flags.rounds });
+    return console.log(`Goal ${r.goal} is set; ${r.planner} is planning it. See how it goes: crewroom goal, or crewroom open`);
+  }
+  const { goal: g, tasks } = await call('api/goal_status', {});
+  if (!g) return console.log('No goal yet. Set one: crewroom goal "what must be true in the end" --check "npm test"');
+  console.log(`${g.id} [${g.status}${g.round ? `, round ${g.round} of ${g.maxRounds}` : ''}] ${g.text}${g.check ? `\n  check: ${g.check}` : ''}${g.result ? `\n  ${g.result}` : ''}`);
+  for (const t of tasks) console.log(`  ${t.id} [${t.status}] ${t.title}${t.owner ? ` (${t.owner})` : ''}${t.waits_for ? ` waits for ${t.waits_for.join(', ')}` : ''}`);
+}
+
+async function cmdWorker(pos, flags) {
+  const call = await humanCall();
+  const [action, ...rest] = pos;
+  if (action === 'add') {
+    if (!rest[0]) die('Which one? For example: crewroom worker add claude-code (see "crewroom worker")');
+    const r = await call('agents', { provider: rest[0], name: flags.name, model: flags.model, access: flags.access, count: flags.count, command: flags.command, capabilities: flags.caps });
+    return console.log(`Added ${r.names.join(', ')}${r.model ? ` (${r.model})` : ''}, access: ${r.access}. Give them work with: crewroom goal "..."`);
+  }
+  if (action === 'remove') {
+    if (!rest.length) die('Usage: crewroom worker remove "<name>"');
+    const r = await call('api/kick', { name: rest.join(' ') });
+    return console.log(`Removed ${r.removed}.`);
+  }
+  if (action) die('Usage: crewroom worker [add <type> | remove <name>]');
+  const [{ workers }, { clis }] = [await call('api/goal_status', {}), await call('agents?fresh=1')];
+  console.log(workers.length ? 'Working here:' : 'No workers yet.');
+  for (const w of workers) console.log(`  ${w.name}: ${w.app}${w.model ? ` (${w.model})` : ''}, access ${w.access}, ${w.status}${w.doing ? `, ${w.doing}` : ''}`);
+  console.log('Can be added:');
+  for (const c of clis) console.log(`  ${c.id.padEnd(14)}${c.ok ? `${c.label}${c.version ? ` (${c.version})` : ''}${c.models ? `, models: ${c.models.join(', ')}` : ''}` : `${c.label}: ${c.problem}`}`);
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
-  const { flags, pos } = parseArgs(rest);
+  const { flags, pos } = parseArgs(rest, cmd);
+  if (process.env.CREWROOM_WORKER && cmd) die('You were started by the Crewroom hub for one job. Just do it and give your answer; the hub reports it to the room.');
   if (!cmd || ['help', '--help', '-h'].includes(cmd) || flags.help) return console.log(HELP);
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') return console.log(VERSION);
 
@@ -459,6 +534,9 @@ async function main() {
     case 'setup': return cmdConnect(pos, flags);
     case 'disconnect': return cmdConnect(pos, flags, { remove: true });
     case 'doctor': return cmdDoctor();
+    case 'goal': return cmdGoal(pos, flags);
+    case 'worker':
+    case 'workers': return cmdWorker(pos, flags);
     case 'update':
     case 'upgrade': return cmdUpdate(flags);
   }
@@ -552,7 +630,7 @@ async function main() {
     case 'ask': {
       if (!text) die('Usage: crewroom ask --to <member> "title" [--details "..." | --stdin | --file <path>]');
       const details = flags.stdin || flags.file ? await longText() : flags.details;
-      return out(await call('ask', { title: text, to: flags.to, kind: flags.kind, details, files: flags.files, wait_seconds: flags.wait ? Number(flags.wait) : undefined, done_when: flags['done-when'], check: flags.check, difficulty: flags.difficulty }));
+      return out(await call('ask', { title: text, to: flags.to, kind: flags.kind, details, files: flags.files, wait_seconds: flags.wait ? Number(flags.wait) : undefined, done_when: flags['done-when'], check: flags.check, difficulty: flags.difficulty, after: flags.after, reviewer: flags.reviewer }));
     }
     case 'take':
       return out(await call('take_task', { task_id: pos[0] }));

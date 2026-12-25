@@ -3,7 +3,7 @@
 // through Room.call(), so they all behave the same way.
 
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { newRoomCode, secret, shortId, guessMime, download, PROJECT_DIR, readJson, writeJson } from './util.js';
@@ -43,12 +43,21 @@ const CHAPTER_NUDGE = 200; // suggest a new chapter after this many messages in 
 const REST_AFTER = 3; // empty short checks in a row before an AI is told to rest
 const SETTLE_MS = 800; // after the first news, wait this long for the rest of a burst
 // What a paused member may not do through the room (it can still read, wait and talk).
-const PAUSE_BLOCKS = new Set(['write_file', 'edit_file', 'restore_file', 'claim_file', 'save_asset', 'share_file', 'run_command', 'take_task', 'finish_task', 'ask', 'set_brief', 'set_summary']);
+const PAUSE_BLOCKS = new Set(['write_file', 'edit_file', 'restore_file', 'claim_file', 'save_asset', 'share_file', 'run_command', 'take_task', 'finish_task', 'ask', 'plan', 'set_goal', 'finish_goal', 'set_brief', 'set_summary']);
+const BACKUP_EVERY_MS = 10 * 60_000;
+const MAX_COMMANDS_KEPT = 200;
+const COMMAND_OUTPUT_KEPT = 20; // older commands keep only the end of their output
+const MAX_WORKER_REWORK = 4; // a worker that fails this often reports "blocked" instead of looping
+const PLAN_HOW = 'You plan it. Look at the project, then hand out ALL the work at once with plan_work: small tasks, each with the exact files it changes, done_when and a check. Tasks run at the same time unless one lists another in "after", so split by files. Give risky tasks a reviewer.';
+const RESCUE_AFTER_MS = 2 * 60_000; // work waiting this long on someone unavailable goes to someone else
+const PLANNER_AWAY_MS = 10 * 60_000;
+// Windows and macOS treat Src/App.js and src/app.js as one file, so claims must too.
+const foldPath = ['win32', 'darwin'].includes(process.platform) ? (p) => p.toLowerCase() : (p) => p;
 // A pending wait proves the member is listening; otherwise presence expires after its last contact.
-const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen' };
+const DEFAULT_SETTINGS = { leadAwayMinutes: 10, onlineSeconds: 300, commands: 'ask', readUsage: true, humanName: '', rules: '', knowledge: [], idle: 'listen', workerRunsPerHour: 60 };
 
 export class Room extends EventEmitter {
-  constructor({ projectRoot, name, isPublic = () => false }) {
+  constructor({ projectRoot, name, isPublic = () => false, keysDir = null }) {
     super();
     this.setMaxListeners(0);
     this.projectRoot = path.resolve(projectRoot);
@@ -56,6 +65,7 @@ export class Room extends EventEmitter {
     this.stateFile = path.join(this.dataDir, 'room.json');
     this.assetsDir = path.join(this.dataDir, 'assets');
     this.historyDir = path.join(this.dataDir, 'history');
+    this.keysDir = keysDir;
     this.ledger = new Ledger(path.join(this.dataDir, 'ledger.jsonl'));
     this.pendingCommands = new Map(); // id -> { resolve } while waiting for the human
     this._saveTimer = null;
@@ -73,7 +83,8 @@ export class Room extends EventEmitter {
     fs.mkdirSync(this.historyDir, { recursive: true });
     const gitignore = path.join(this.dataDir, '.gitignore');
     if (!fs.existsSync(gitignore)) fs.writeFileSync(gitignore, '# Crewroom data (room chat, tokens, shared files). Do not commit.\n*\n');
-    const saved = readJson(this.stateFile);
+    const saved = this._readState();
+    if (saved) this._loadKeys(saved);
     if (saved) {
       this.s = saved;
       this.s.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
@@ -124,14 +135,104 @@ export class Room extends EventEmitter {
       this._system(`Room "${this.s.name}" created.`, null, { quiet: true });
       this._save(true);
     }
+    // Counters, so that an id is never used twice even after entries are removed.
+    const highest = (list) => list.reduce((n, x) => Math.max(n, Number(String(x.id).slice(1)) || 0), 0);
+    this.s.commandSeq = Math.max(this.s.commandSeq || 0, highest(this.s.commands));
+    this.s.memorySeq = Math.max(this.s.memorySeq || 0, highest(this.s.memory));
+    this._trimCommands();
+    // Work a hub-run worker was doing when the hub stopped starts again, against the same baseline.
+    for (const t of Object.values(this.s.tasks)) {
+      if (t.status === 'in_progress' && this.s.members[t.owner]?.agent) Object.assign(t, { status: 'assigned', rework: true });
+    }
+    if (this.s.goal?.status === 'verifying') this.s.goal.status = 'checking';
+    if (this._keysInProject) this._save(true); // older versions kept them in room.json: write it again without them
+    if (this._recovered) this._system(this._recovered, HUMAN_ID);
     if (name && name !== this.s.name) this.s.name = name;
+  }
+
+  /**
+   * The saved room. A damaged file (power cut, full disk) is never overwritten: it is set aside
+   * and the last good copy is used, so a crash cannot wipe a project's history.
+   */
+  _readState() {
+    if (!fs.existsSync(this.stateFile)) return null;
+    const backup = `${this.stateFile}.bak`;
+    const usable = (x) => (x && typeof x === 'object' && x.code && x.members ? x : null);
+    const saved = usable(readJson(this.stateFile));
+    if (saved) {
+      try { fs.copyFileSync(this.stateFile, backup); } catch {}
+      return saved;
+    }
+    const aside = path.join(this.dataDir, `room.damaged-${now()}.json`);
+    fs.renameSync(this.stateFile, aside);
+    const previous = usable(readJson(backup));
+    this._recovered = previous
+      ? `⚠ The saved room was damaged, so it was restored from the last good copy. The newest messages may be missing. The damaged file is .crewroom/${path.basename(aside)}.`
+      : `⚠ The saved room was damaged and there was no good copy, so this is a new room. The damaged file is .crewroom/${path.basename(aside)}.`;
+    return previous;
+  }
+
+  /**
+   * The dashboard key and the members' tokens live in the human's own folder, not in the project:
+   * every AI can read the project's files, and with the dashboard key one could act as the human.
+   */
+  keysFile(suffix = '') {
+    if (!this.keysDir) return null;
+    const place = createHash('sha256').update(process.platform === 'win32' ? this.projectRoot.toLowerCase() : this.projectRoot).digest('hex').slice(0, 8);
+    return path.join(this.keysDir, `${this.s.code}-${place}${suffix}.json`);
+  }
+
+  _loadKeys(saved) {
+    if (!this.keysDir) return;
+    this.s = saved;
+    let file = this.keysFile();
+    if (!fs.existsSync(file)) {
+      // The project was moved or copied: carry on with the keys it had.
+      const known = fs.existsSync(this.keysDir) ? fs.readdirSync(this.keysDir).find((f) => f.startsWith(`${saved.code}-`) && !f.includes('.agents.')) : null;
+      if (known) file = path.join(this.keysDir, known);
+    }
+    const keys = readJson(file) || {};
+    this._keysInProject = !!saved.adminKey;
+    saved.adminKey ||= keys.adminKey || secret(18);
+    for (const m of Object.values(saved.members)) m.token ||= keys.tokens?.[m.id] || secret(18);
+  }
+
+  _saveKeys() {
+    if (!this.keysDir) return;
+    const keys = { project: this.projectRoot, adminKey: this.s.adminKey, tokens: Object.fromEntries(Object.values(this.s.members).map((m) => [m.id, m.token])) };
+    const json = JSON.stringify([this.s.code, keys]);
+    if (this._keysSaved === json) return;
+    fs.mkdirSync(this.keysDir, { recursive: true, mode: 0o700 });
+    writeJson(this.keysFile(), keys, { mode: 0o600 });
+    this._keysSaved = json;
+  }
+
+  _trimCommands() {
+    const list = this.s.commands;
+    if (list.length > MAX_COMMANDS_KEPT) list.splice(0, list.length - MAX_COMMANDS_KEPT);
+    for (const c of list.slice(0, -COMMAND_OUTPUT_KEPT)) {
+      for (const k of ['stdout', 'stderr']) if (c[k]?.length > 500) c[k] = `…${c[k].slice(-500)}`;
+    }
   }
 
   _save(immediate = false) {
     const write = () => {
       this._saveTimer = null;
       // Keys starting with "_" are runtime-only (waiting counters, rate limits).
-      writeJson(this.stateFile, this.s, { replacer: (k, v) => (k.startsWith('_') ? undefined : v) });
+      try {
+        this._saveKeys();
+        const secret_ = this.keysDir ? new Set([this.s, ...Object.values(this.s.members)]) : new Set();
+        writeJson(this.stateFile, this.s, { indent: 0, replacer(k, v) { return k.startsWith('_') || ((k === 'adminKey' || k === 'token') && secret_.has(this)) ? undefined : v; } });
+        // A good copy to fall back on: right after creating the room, every 10 minutes, and when it closes.
+        if (this._closed || now() - (this._backedUpAt || 0) > BACKUP_EVERY_MS) {
+          fs.copyFileSync(this.stateFile, `${this.stateFile}.bak`);
+          this._backedUpAt = now();
+        }
+      } catch (err) {
+        // A failed save must not take the hub (and every other room) down: keep going, try again.
+        console.error(`could not save ${this.stateFile}: ${err.message}`);
+        if (!this._closed) this._saveTimer = setTimeout(write, 2000);
+      }
     };
     if (immediate) {
       clearTimeout(this._saveTimer); // a pending delayed save would otherwise fire later
@@ -170,6 +271,7 @@ export class Room extends EventEmitter {
 
   /** New code + dashboard key, everyone removed. Use if a link leaked. */
   resetAccess() {
+    if (this.keysDir) fs.rmSync(this.keysFile(), { force: true });
     this.s.code = newRoomCode();
     this.s.adminKey = secret(18);
     this.s.members = {};
@@ -286,10 +388,12 @@ export class Room extends EventEmitter {
     const mode = this.s.settings.commands;
     if (mode === 'off' && actor.id !== HUMAN_ID) throw new RoomError('The human has turned off commands for this room. Ask a member with a terminal (or the lead) to run it.', 403);
     const text = String(command).trim();
-    const c = { id: `C${this.s.commands.length + 1}`, command: text.slice(0, 2000), by: actor.id, ts: now(), status: 'pending', taskId };
+    this._trimCommands();
+    const c = { id: `C${++this.s.commandSeq}`, command: text.slice(0, 2000), by: actor.id, ts: now(), status: 'pending', taskId };
     this.s.commands.push(c);
     const sec = Math.min(Math.max(Number(timeoutSec) || 120, 5), 1800);
-    if (mode === 'auto' || actor.id === HUMAN_ID || this._trusted(text)) {
+    // "Always allow" is for the AIs on this computer. Someone who came in through the public link still needs an OK.
+    if ((mode === 'auto' && !isRemote(actor)) || actor.id === HUMAN_ID || this._trusted(text)) {
       this._runApproved(c, sec);
     } else {
       new Promise((resolve) => this.pendingCommands.set(c.id, { resolve })).then((ok) => {
@@ -309,7 +413,19 @@ export class Room extends EventEmitter {
 
   /** A command the human approved in the toolbox runs without asking each time. */
   _trusted(command) {
-    return this.autoApproveToolbox && Object.values(this.s.toolbox || {}).some((t) => t.approved && t.command === command);
+    if (!this.autoApproveToolbox) return false;
+    const g = this.s.goal;
+    if (g?.by === HUMAN_ID && g.check === command && !['done', 'stopped'].includes(g.status)) return true; // the human typed it for the goal
+    return Object.values(this.s.toolbox || {}).some((t) => t.approved && t.command === command);
+  }
+
+  /** For whoever plans: which checks run right away, and which would wait for the human. */
+  _commandsNote() {
+    const mode = this.s.settings.commands;
+    if (mode === 'off') return 'Commands are off in this room: use no checks.';
+    if (mode === 'auto') return 'Checks run without asking anyone. A task\'s check must be able to pass when only that task and the ones before it are done.';
+    const free = [...new Set([this.s.goal?.check, ...Object.values(this.s.toolbox || {}).filter((t) => t.approved).map((t) => t.command)].filter((c) => c && this._trusted(c)))];
+    return `${free.length ? `Checks that run without asking: ${free.map((c) => `\`${c}\``).join(', ')}. ` : ''}Any other check waits until the human approves it, so leave it out unless it is worth stopping for.`;
   }
 
   /** The task's check runs when it is finished: pass = result to the asker, fail = back to the doer. */
@@ -340,6 +456,10 @@ export class Room extends EventEmitter {
       this._deliverResult(t, owner);
     } else {
       this._reopen(t, owner.id);
+      if (this._giveUp(t, owner, `its check \`${command}\` keeps failing:\n${output.slice(-1000)}`)) {
+        this._rankCheck(owner.id);
+        return;
+      }
       this._addMessage({
         from: 'system', to: owner.id, kind: 'system', taskId: t.id,
         text: `✗ ${t.id} check failed: \`${command}\`${checkTarget(t.checkResult)} ${c.status === 'timed_out' ? 'timed out' : `exit ${c.exitCode}`}. It is back with you: fix it and finish again.${checkClaims(t.checkResult)}\n${output.slice(-1500)}`,
@@ -360,10 +480,14 @@ export class Room extends EventEmitter {
       : cr ? `\nCheck \`${cr.command}\`: ${cr.status}${cr.note ? ` (${cr.note})` : ''}` : '';
     const changed = t.changes?.length ? `\nChanged: ${t.changes.map((x) => (x.added !== undefined ? `${x.file} (+${x.added} −${x.removed})` : `${x.file} (${x.note})`)).join(', ')}` : '';
     const alsoChanged = t.alsoChanged?.length ? `\nAlso changed (not by this task): ${t.alsoChanged.join(', ')}` : '';
+    const reviewing = t.status === 'done' && t.reviewer && this._requestReview(t);
     this._addMessage({
       from: owner.id, to: t.from === owner.id ? null : t.from, kind: 'result', taskId: t.id, attachments: t.attachments,
-      text: `[${t.id} ${t.status}] ${t.title}${t.result ? `\n${t.result}` : ''}${changed}${alsoChanged}${check}${t.status === 'done' && t.from !== owner.id ? '\n(Review it: update_task review, verdict approve or changes.)' : ''}`,
+      // A goal's planner gets one report per round, not one wake-up per task.
+      digest: this._activeGoal(t) ? true : undefined,
+      text: `[${t.id} ${t.status}] ${t.title}${t.result ? `\n${t.result}` : ''}${changed}${alsoChanged}${check}${reviewing ? `\n(${this._nameOf(t.reviewer)} is reviewing it.)` : t.status === 'done' && t.from !== owner.id ? '\n(Review it: update_task review, verdict approve or changes.)' : ''}`,
     });
+    if (!reviewing) this._settled(t);
   }
 
   /** Back to its doer (failed check or changes requested), with its files reserved again. */
@@ -372,7 +496,210 @@ export class Room extends EventEmitter {
     t.to = ownerId;
     t.owner = ownerId;
     t.updatedAt = now();
-    for (const f of t.files || []) if (!this.s.claims[f]) this.s.claims[f] = { memberId: ownerId, ts: now(), note: t.id, taskId: t.id };
+    // Same baseline as the first attempt, so the reviewer sees the whole change, not only the fix.
+    if (t.startedAt) t.rework = true;
+    for (const f of t.files || []) if (!this._claimAgainst(f, (c) => c.memberId !== ownerId)) this.s.claims[this._claimKey(f)] = { memberId: ownerId, ts: now(), note: t.id, taskId: t.id };
+  }
+
+  /** The stored spelling of a claimed path (case can differ on Windows and macOS). */
+  _claimKey(rel) {
+    return Object.keys(this.s.claims).find((f) => foldPath(f) === foldPath(rel)) || rel;
+  }
+
+  /** The first claim matching `test` on this path, on a folder around it, or on something inside it. */
+  _claimAgainst(rel, test) {
+    return Object.entries(this.s.claims).find(([file, claim]) => pathsOverlap(file, rel) && test(claim)) || null;
+  }
+
+  // ---------- dependencies, reviews and goals ----------
+
+  /** Finished for good: done, and approved when it has a reviewer. */
+  _isSettled(t) {
+    return t.status === 'cancelled' || (t.status === 'done' && (!t.reviewer || t.review?.verdict === 'approve'));
+  }
+
+  /** A task reached its end: start what waited for it, and see whether the goal's round is over. */
+  _settled(t) {
+    for (const next of Object.values(this.s.tasks)) {
+      if (next.status === 'waiting' && next.after?.includes(t.id)) this._release(next);
+    }
+    this._goalProgress();
+  }
+
+  _release(t) {
+    const deps = (t.after || []).map((id) => this.s.tasks[id]).filter(Boolean);
+    if (t.status !== 'waiting' || !deps.every((d) => this._isSettled(d))) return false;
+    if (!t.to && t.auto !== undefined) this._autoAssign(t);
+    t.status = t.to ? 'assigned' : 'open';
+    t.owner = t.to || null;
+    t.updatedAt = now();
+    const base = deps.map((d) => `${d.id} ${d.title}: ${d.status === 'cancelled' ? 'cancelled' : digestLine(d.result || 'done', 400)}`);
+    this._announceTask(t, t.from === t.to ? 'system' : t.from, base.length ? `Ready now. It builds on:\n- ${base.join('\n- ')}` : undefined);
+    return true;
+  }
+
+  _autoAssign(t) {
+    // Whoever handed it out does it only if nobody else can, unless that is a worker like the others.
+    for (const includeAsker of this.s.members[t.from]?.agent ? [true] : [false, true]) {
+      try {
+        t.to = this._pickMember(t.auto, { id: t.from }, t.difficulty, { task: t, includeAsker });
+        return;
+      } catch {
+        t.to = null; // nobody free right now: it stays open and the first free worker takes it
+      }
+    }
+  }
+
+  _requestReview(t) {
+    if (t.reviewer === 'auto' || t.reviewer === t.owner || !this.s.members[t.reviewer]) {
+      try {
+        t.reviewer = this._pickMember('', { id: t.owner }, 'hard', { review: true });
+      } catch {
+        t.reviewer = undefined;
+        this._system(`Nobody is free to review ${t.id}, so it was accepted without a review.`, null, { quiet: true });
+        return false;
+      }
+    }
+    t.review = undefined;
+    t.reviewAskedAt = now();
+    this._addMessage({
+      from: 'system', to: t.reviewer, kind: 'review', taskId: t.id,
+      text: `[${t.id} · review for ${this._nameOf(t.reviewer)}] ${t.title}\nBy ${this._nameOf(t.owner)}.${t.doneWhen ? `\nDone when: ${t.doneWhen}` : ''}\n${t.result || ''}\nLook at the real change (update_task diff), then update_task review: approve, or changes with what to fix.`,
+    });
+    return true;
+  }
+
+  /** A hub-run worker that keeps failing stops here instead of burning tokens forever. */
+  _giveUp(t, owner, why) {
+    const attempts = (t.changesRequested || 0) + (t.checks || []).filter((c) => !c.passed).length;
+    if (!owner?.agent || attempts < MAX_WORKER_REWORK) return false;
+    this._freeTaskFiles(t);
+    t.result = `Gave up after ${attempts} attempts: ${why}`;
+    t.pendingStatus = 'blocked';
+    t.rework = undefined;
+    this._deliverResult(t, owner);
+    return true;
+  }
+
+  _freeTaskFiles(t) {
+    for (const [file, claim] of Object.entries(this.s.claims)) if (claim.taskId === t.id) delete this.s.claims[file];
+  }
+
+  _activeGoal(t) {
+    const g = this.s.goal;
+    return g && t?.goal === g.id && ['planning', 'working', 'checking', 'verifying'].includes(g.status) ? g : null;
+  }
+
+  /** Whoever can start planning by itself right now: the lead if reachable, else the strongest worker. */
+  _pickPlanner() {
+    const lead = this.s.members[this.s.leadId];
+    const awake = (m) => m && !m.paused && (m.agent || (m._waiting || 0) > 0 || this.memberStatus(m) === 'working');
+    if (awake(lead)) return lead.id;
+    const rank = (m) => ({ Senior: 4, Mid: 3, New: 2, Junior: 1, Trainee: 0 })[this._rankOf(m).title] + (m.agent?.cli ? 10 : 0);
+    const best = Object.values(this.s.members).filter(awake).sort((a, b) => rank(b) - rank(a))[0];
+    if (best) return best.id;
+    if (lead && !lead.paused && this.isOnline(lead)) return lead.id;
+    throw new RoomError('Nobody can plan this right now. Add a worker (Add AI on the dashboard, or "crewroom worker add claude-code"), or wake up the lead.', 409);
+  }
+
+  _goalTeam(plannerId) {
+    return Object.values(this.s.members).filter((m) => !m.paused && (m.agent || this.isOnline(m)))
+      .map((m) => `${m.name}${m.id === plannerId ? ' (you)' : ''} (${[this._modelOf(m).model || m.app, this._rankOf(m).title, m.agent ? (m.agent.access === 'full' ? 'worker, edits files and runs commands' : m.agent.access === 'edit' ? 'worker, edits files' : 'read-only worker') : 'own app', ...(m.capabilities || [])].join(', ')})`).join('; ');
+  }
+
+  /** brief: the facts, also given to a hub-run planner. how: what to do with the room's tools. */
+  _askPlanner(brief, how) {
+    const g = this.s.goal;
+    g.brief = brief;
+    if (!this.s.members[g.plannerId] || this.s.members[g.plannerId].paused) g.plannerId = this._pickPlanner();
+    g.askedAt = now();
+    this._addMessage({ from: 'system', to: g.plannerId, kind: 'goal', text: `${brief}\n${how}` });
+  }
+
+  _goalIntro() {
+    const g = this.s.goal;
+    return `🎯 Goal ${g.id} from ${this._nameOf(g.by)}: ${g.text}${g.check ? `\nIt only counts as reached when \`${g.check}\` passes (runs by itself when you finish the goal).` : ''}\nTeam: ${this._goalTeam(g.plannerId)}`;
+  }
+
+  _goalProgress() {
+    const g = this.s.goal;
+    if (g?.status !== 'working') return;
+    const tasks = Object.values(this.s.tasks).filter((t) => t.goal === g.id);
+    const active = (t) => ['open', 'assigned', 'in_progress', 'checking'].includes(t.status) || (t.status === 'done' && !this._isSettled(t));
+    if (!tasks.length || tasks.some(active)) return;
+    g.status = 'checking';
+    const lines = tasks.filter((t) => t.round === g.round || !this._isSettled(t))
+      .map((t) => `- ${t.id} ${t.status}${t.owner ? ` (${this._nameOf(t.owner)})` : ''}: ${t.title}${t.result ? `\n  ${digestLine(t.result, 500)}` : ''}${t.changes?.length ? `\n  changed: ${t.changes.slice(0, 12).map((c) => c.file).join(', ')}` : ''}`);
+    try {
+      this._askPlanner(`🎯 Goal ${g.id}: round ${g.round} of at most ${g.maxRounds} is over.\nGoal: ${g.text}\n${lines.join('\n')}`, `Check the real result against the goal. Reached: finish it with a short summary (lead_action goal_done). Something missing or wrong: plan_work with only what is left. Needs the human: lead_action goal_stuck, saying what you need.`);
+    } catch (err) {
+      this._goalStuck(err.message);
+    }
+    this._changed('goal');
+  }
+
+  _goalStuck(why) {
+    const g = this.s.goal;
+    Object.assign(g, { status: 'stuck', result: String(why), endedAt: now() });
+    this._log('goal', 'system', `${g.id} needs help: ${why}`);
+    this._system(`🎯 Goal ${g.id} needs you: ${why}`, HUMAN_ID);
+    this._changed('goal');
+  }
+
+  _recall(m, query, limit) {
+    return ACTIONS.recall.call(this, m, { query, limit });
+  }
+
+  /** Can this member do the task? Hub-run members without edit access cannot change files. */
+  _canDo(m, t) {
+    if (!m.agent) return true;
+    const changesFiles = t.files?.length ? !['review', 'question', 'research', 'report'].includes(t.kind) : t.kind === 'fix';
+    return !changesFiles || ['edit', 'full'].includes(m.agent.access);
+  }
+
+  /** Workers run on this computer with the human's accounts, so a guest from the public link cannot start them. */
+  _mayUseWorkers(who) {
+    return !who || !isRemote(this.s.members[who.id]) || !!this.s.settings.remoteWork;
+  }
+
+  /** A worker could not finish: its task goes back, to someone else if it was handed out automatically. */
+  _putBack(t, { reassign = false } = {}) {
+    this._freeTaskFiles(t);
+    Object.assign(t, { status: 'assigned', rework: true, updatedAt: now() });
+    if (reassign && t.auto !== undefined) {
+      const before = t.to || t.owner;
+      this._autoAssign(t);
+      Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open' });
+      if (t.to && t.to !== before) this._announceTask(t, t.from === t.to ? 'system' : t.from, `${this._nameOf(before)} cannot do it right now.`);
+    }
+    this._changed('task');
+  }
+
+  /** Move work off members that cannot do it any more (away, disconnected, paused). */
+  _rescue() {
+    const gone = (id) => {
+      const m = this.s.members[id];
+      return !m || !!m.paused || !this.isOnline(m) || (m.agent?.coolUntil || 0) > now();
+    };
+    for (const t of Object.values(this.s.tasks)) {
+      if (t.auto !== undefined && t.status === 'assigned' && t.to && gone(t.to) && now() - t.updatedAt > RESCUE_AFTER_MS) {
+        const from = this._nameOf(t.to);
+        this._freeTaskFiles(t);
+        this._autoAssign(t);
+        Object.assign(t, { owner: t.to, status: t.to ? 'assigned' : 'open', updatedAt: now() });
+        this._announceTask(t, t.from === t.to ? 'system' : t.from, `${from} is not available.`);
+      } else if (t.status === 'done' && t.reviewer && !this._isSettled(t) && gone(t.reviewer) && now() - (t.reviewAskedAt || 0) > RESCUE_AFTER_MS) {
+        t.reviewer = 'auto';
+        if (!this._requestReview(t)) this._settled(t);
+      }
+    }
+    const g = this.s.goal;
+    if (g && ['planning', 'checking'].includes(g.status) && gone(g.plannerId) && now() - (g.askedAt || 0) > PLANNER_AWAY_MS) {
+      try {
+        g.plannerId = this._pickPlanner();
+        this._askPlanner(`${this._goalIntro()}\nYou take over the planning.${Object.values(this.s.tasks).filter((t) => t.goal === g.id).map((t) => `\n- ${t.id} ${t.status}: ${t.title}`).join('')}`, PLAN_HOW);
+      } catch {}
+    }
   }
 
   /** Paths and globs (src/**\/*.js, locale/*\/*.txt) to project files. */
@@ -437,6 +764,13 @@ export class Room extends EventEmitter {
     return m.id;
   }
 
+  _resolveReviewer(name) {
+    if (/^auto$/i.test(String(name))) return 'auto';
+    const m = this.memberByName(name);
+    if (!m) throw new RoomError(`No member named "${name}" to review it. Use a member's name or "auto".`);
+    return m.id;
+  }
+
   _isHumanName(name) {
     const h = this.s.settings?.humanName;
     return !!h && String(name).replace(/^@/, '').toLowerCase() === h.toLowerCase();
@@ -470,6 +804,7 @@ export class Room extends EventEmitter {
   /** listening (waiting for news) · working (acting on something) · idle · away · offline */
   memberStatus(m) {
     if (m.status === 'away') return 'away';
+    if (m._running) return 'working';
     if ((m._waiting || 0) > 0) return 'listening';
     const since = now() - (m.lastSeen || 0);
     const recent = since < this.s.settings.onlineSeconds * 1000;
@@ -484,14 +819,14 @@ export class Room extends EventEmitter {
   }
 
   _concerns(member, m) {
-    if (m.deleted) return false;
+    if (m.deleted || m.digest) return false;
     if (m.to === member.id || (m.team && m.to === null)) return true;
     // Routine notices (joined, reconnected, ran a command...) never wake anyone up.
     if (m.kind === 'system' && m.quiet) return false;
     if (this.listenOf(member) === 'all') return true;
     if (m.kind === 'system') return !m.quiet;
     if (m.from === HUMAN_ID || m.from === this.s.leadId) return true;
-    if (mentions(m.text, member.name) || mentions(m.text, 'everyone') || mentions(m.text, 'all')) return true;
+    if (this._mentions(m.text, member) || mentions(m.text, 'everyone') || mentions(m.text, 'all')) return true;
     if (m.taskId) {
       const t = this.s.tasks[m.taskId];
       if (!t || t.status === 'open' || t.to === member.id || t.from === member.id || t.owner === member.id) return true;
@@ -582,18 +917,26 @@ export class Room extends EventEmitter {
       else if (st.status === 'online') this._system(`The lead (${st.name}) is back.`);
     }
     this._lastLeadStatus = key;
+    this._rescue();
     this.emit('change', 'tick');
   }
 
   // ---------- messages ----------
 
-  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, commandId }) {
+  /** "@Claude 2 look" is for Claude 2, not also for Claude. */
+  _mentions(text, member) {
+    const longer = Object.values(this.s.members).map((x) => x.name).filter((n) => n.length > member.name.length && n.toLowerCase().startsWith(member.name.toLowerCase()));
+    return mentions(longer.reduce((s, n) => s.replace(mentionRe(n, 'giu'), ' '), String(text)), member.name);
+  }
+
+  _addMessage({ from, to = null, text, kind = 'chat', taskId, attachments, replyTo, team, quiet, digest, commandId }) {
     const msg = { seq: ++this.s.seq, id: shortId(8), ts: now(), from, to, text: String(text ?? ''), kind };
     if (isTeamChat(msg, team)) msg.team = true;
     if (taskId) msg.taskId = taskId;
     if (attachments?.length) msg.attachments = attachments;
     if (replyTo) msg.replyTo = replyTo;
     if (quiet) msg.quiet = true;
+    if (digest) msg.digest = true;
     if (commandId) {
       msg.commandId = commandId;
       msg.meta = { kind: 'command_request' };
@@ -612,7 +955,7 @@ export class Room extends EventEmitter {
   /** Direct messages, mentions, tasks, and human or lead messages get a higher history limit. */
   _important(member, m) {
     if (m.to === member.id || m.from === HUMAN_ID || m.from === this.s.leadId) return true;
-    if (m.to === null && mentions(m.text, member.name)) return true;
+    if (m.to === null && this._mentions(m.text, member)) return true;
     const t = m.taskId && this.s.tasks[m.taskId];
     return !!t && (t.to === member.id || t.owner === member.id || t.from === member.id);
   }
@@ -626,7 +969,7 @@ export class Room extends EventEmitter {
     if (m.taskId) out.task_id = m.taskId;
     if (m.replyTo) out.reply_to = m.replyTo;
     if (m.attachments) out.attachments = m.attachments.map((a) => this._assetInfo(a)).filter(Boolean);
-    if (forMember && m.to === null && mentions(m.text, forMember.name)) out.mentions_you = true;
+    if (forMember && m.to === null && forMember.name && this._mentions(m.text, forMember)) out.mentions_you = true;
     return out;
   }
 
@@ -721,7 +1064,8 @@ export class Room extends EventEmitter {
       else if (claim.taskId === t.id) claimedPaths.push(file);
     }
     const entries = this.ledger.entries;
-    const start = entries.findLastIndex((e) => e.type === 'task.taken' && e.task === t.id);
+    // From the first time it was taken: rework keeps the baseline of the first attempt.
+    const start = entries.findIndex((e) => e.type === 'task.taken' && e.task === t.id && e.ts >= t.startedAt);
     const tracked = new Map();
     for (const entry of entries.slice(start + 1)) {
       if (entry.ts < t.startedAt || !['file', 'file.claimed', 'task.taken'].includes(entry.type)) continue;
@@ -760,10 +1104,39 @@ export class Room extends EventEmitter {
       changes: t.changes?.length ? t.changes : undefined,
       also_changed: t.alsoChanged?.length ? t.alsoChanged : undefined,
       review: t.review ? compact({ verdict: t.review.verdict, by: this._nameOf(t.review.by), rating: t.review.rating, note: t.review.note }) : undefined,
+      waits_for: t.status === 'waiting' ? t.after.filter((id) => !this._isSettled(this.s.tasks[id])) : undefined,
+      after: t.after?.length ? t.after : undefined,
+      reviewer: t.reviewer ? (t.reviewer === 'auto' ? 'auto' : this._nameOf(t.reviewer)) : undefined,
+      goal: t.goal,
       rework: t.changesRequested || (t.checks || []).filter((c) => !c.passed).length || undefined,
       created: new Date(t.createdAt).toISOString(),
       updated: new Date(t.updatedAt).toISOString(),
     };
+  }
+
+  /** Everything about one task, for its page on the dashboard. */
+  taskDetails(id) {
+    const t = this._task(id);
+    const names = (list) => (list || []).map((x) => ({ id: x.id, title: x.title, status: x.status }));
+    return {
+      ...this._taskInfo(t), startedAt: t.startedAt,
+      waits_for_tasks: names((t.after || []).map((x) => this.s.tasks[x]).filter(Boolean)),
+      needed_by: names(Object.values(this.s.tasks).filter((x) => x.after?.includes(t.id))),
+    };
+  }
+
+  /** A task as the dashboard's board needs it. The long texts are loaded when the task is opened. */
+  _taskCard(t) {
+    const { details, result, check_result: check, changes, attachments, review, also_changed: _also, ...card } = this._taskInfo(t);
+    return compact({
+      ...card,
+      details: details?.slice(0, 200), result: result?.slice(0, 200),
+      check_result: check ? { status: check.status, command: check.command?.slice(0, 200) } : undefined,
+      changed: changes ? { files: changes.length, added: changes.reduce((n, c) => n + (c.added || 0), 0), removed: changes.reduce((n, c) => n + (c.removed || 0), 0) } : undefined,
+      attachments: attachments?.length ? attachments : undefined,
+      review: review ? { ...review, note: review.note?.slice(0, 200) } : undefined,
+      startedAt: t.startedAt, endedAt: t.endedAt,
+    });
   }
 
   /**
@@ -784,7 +1157,7 @@ export class Room extends EventEmitter {
     const mine = [];
     const open = [];
     for (const t of Object.values(this.s.tasks)) {
-      if (['done', 'cancelled'].includes(t.status)) continue;
+      if (['done', 'cancelled', 'waiting'].includes(t.status)) continue; // waiting ones are announced once they can start
       if (t.owner === member.id || t.to === member.id) mine.push(this._taskInfo(t));
       else if (t.status === 'open' && t.from !== member.id) open.push(this._taskInfo(t));
     }
@@ -841,13 +1214,17 @@ export class Room extends EventEmitter {
     const top = relative.split('/')[0];
     const managedName = process.platform === 'win32' ? top.toLowerCase() : top;
     if (managedName === PROJECT_DIR || managedName === '.git') throw new RoomError(`The ${top} folder is managed automatically and cannot be changed with file tools.`, 403);
+    // With a public link open, a link inside the project must not lead outside of it.
+    if (this._isPublic() && !isPathWithin(fs.realpathSync(this.projectRoot), realAncestor(abs))) throw new RoomError('Path is outside the project folder.', 403);
     return { abs, rel: relative };
   }
 
   _checkClaim(member, rel) {
-    const claim = this.s.claims[rel];
-    if (claim && claim.memberId !== member.id && member.id !== HUMAN_ID) {
-      throw new RoomError(`${rel} is being edited by ${this._nameOf(claim.memberId)}${claim.note ? ` ("${claim.note}")` : ''}. Ask them, or wait until they release it.`, 409);
+    if (member.id === HUMAN_ID) return;
+    const held = this._claimAgainst(rel, (c) => c.memberId !== member.id);
+    if (held) {
+      const [file, claim] = held;
+      throw new RoomError(`${file} is being edited by ${this._nameOf(claim.memberId)}${claim.note ? ` ("${claim.note}")` : ''}. Ask them, or wait until they release it.`, 409);
     }
   }
 
@@ -912,11 +1289,12 @@ export class Room extends EventEmitter {
         lastAckSeq: m.lastAckSeq || 0, deliveredAt: m.deliveredAt ?? null, wakeable: this._wakeable(m),
         paused: m.paused ? { by: this._nameOf(m.paused.by), reason: m.paused.reason, stopped: m.paused.stopped } : null,
         stats: m.stats || { checks: 0, empty: 0 }, hasCheckpoint: !!m.checkpoint, rank: this._rankOf(m),
-        agent: m.agent ? { provider: m.agent.provider, model: m.agent.model, calls: m.agent.calls || 0, tokensIn: m.agent.tokensIn || 0, tokensOut: m.agent.tokensOut || 0 } : undefined,
+        agent: m.agent ? { provider: m.agent.provider, model: m.agent.model, cli: m.agent.cli || undefined, access: m.agent.access || 'read', coolUntil: m.agent.coolUntil > now() ? m.agent.coolUntil : undefined, costUsd: m.agent.costUsd || undefined, task: m._running?.taskId, runningSince: m._running?.since, calls: m.agent.calls || 0, tokensIn: m.agent.tokensIn || 0, tokensOut: m.agent.tokensOut || 0 } : undefined,
         traffic: { tokensIn: Math.round((m.traffic?.in || 0) / 4), tokensOut: Math.round((m.traffic?.out || 0) / 4), tokensSaved: Math.round((m.traffic?.saved || 0) / 4) },
       })),
       messages: messageLimit ? this.dashboardMessages({ limit: messageLimit }) : [],
-      tasks: Object.values(this.s.tasks).sort((a, b) => b.updatedAt - a.updatedAt).map((t) => this._taskInfo(t)),
+      goal: this.s.goal ? { ...this.s.goal, brief: undefined, by: this._nameOf(this.s.goal.by), planner: this._nameOf(this.s.goal.plannerId) } : null,
+      tasks: Object.values(this.s.tasks).sort((a, b) => b.updatedAt - a.updatedAt).map((t) => this._taskCard(t)),
       claims: Object.entries(this.s.claims).map(([p, c]) => ({ path: p, by: this._nameOf(c.memberId), note: c.note, since: c.ts })),
       notes: this.s.notes.slice(-200).map((n) => ({ ...n, from: this._nameOf(n.from) })),
       memory: this.s.memory.slice(-300).map((e) => ({ ...e, by: this._nameOf(e.by) })).reverse(),
@@ -1146,11 +1524,16 @@ export class Room extends EventEmitter {
    * Choose who should get an "auto" task: able (capability matches), reachable, least busy,
    * and furthest from its usage limits. Spreads work so no single AI burns through its quota.
    */
-  _pickMember(capability, asker, difficulty) {
+  _pickMember(capability, asker, difficulty, { task, review = false, includeAsker = false } = {}) {
     const want = String(capability || '').toLowerCase();
-    const busy = (m) => Object.values(this.s.tasks).filter((t) => (t.owner === m.id || t.to === m.id) && !['done', 'cancelled'].includes(t.status)).length;
+    const busy = (m) => Object.values(this.s.tasks).filter((t) => (t.owner === m.id || t.to === m.id) && !['done', 'cancelled', 'waiting', 'blocked'].includes(t.status)).length;
     const candidates = Object.values(this.s.members).filter((m) => {
-      if (m.id === asker.id) return false;
+      if (m.id === asker.id && !includeAsker) return false;
+      if (m.paused) return false;
+      // A member without write access cannot do a task that changes files.
+      if (!review && task && !this._canDo(m, task)) return false;
+      if (m.agent && !this._mayUseWorkers(asker)) return false;
+      if ((m.agent?.coolUntil || 0) > now()) return false;
       const st = this.memberStatus(m);
       if (st === 'offline' || st === 'away') return false;
       return !want || (m.capabilities || []).some((c) => c.toLowerCase().includes(want) || want.includes(c.toLowerCase()));
@@ -1626,31 +2009,41 @@ const ACTIONS = {
    * "auto" / "auto:<capability>" (picks whoever is free, able and furthest from a usage limit),
    * or empty for an open task. With wait_seconds the call waits for the result and returns it.
    */
-  async ask(actor, { to, title, details, kind = 'task', files, wait_seconds, done_when, check, difficulty }) {
+  async ask(actor, { to, title, details, kind = 'task', files, wait_seconds, done_when, check, difficulty, after, reviewer }) {
     if (!title || !String(title).trim()) throw new RoomError('A request needs a short title.');
     this._flood(actor);
     const cleanTitle = cleanText(title, 300, 'Task title').text;
     const cleanDetails = details ? cleanText(details, 20_000, 'Task details').text : '';
     const names = to === undefined || to === null || to === '' ? [null] : String(to).split(',').map((x) => x.trim()).filter(Boolean);
+    const paths = toList(files).map((f) => this.safePath(f).rel);
+    const deps = [...new Set(toList(after).map((id) => this._task(id).id))];
+    const reviewBy = reviewer ? this._resolveReviewer(reviewer) : undefined;
     const targets = names.map((n) => {
-      if (n && /^auto(:|$)/i.test(n)) return this._pickMember(n.split(':').slice(1).join(':').trim(), actor, difficulty);
+      // "auto" work that has to wait is assigned when it can start, to whoever is free by then.
+      if (n && /^auto(:|$)/i.test(n)) return deps.length ? null : this._pickMember(n.split(':').slice(1).join(':').trim(), actor, difficulty, { task: { kind, files: paths } });
       const id = this._resolveTarget(n);
       if (id && id === actor.id) throw new RoomError('You cannot ask yourself.');
+      if (this.s.members[id]?.agent && !this._mayUseWorkers(actor)) throw new RoomError(`${this._nameOf(id)} runs on the human's computer and takes no work from the public link (the human can allow it in Settings).`, 403);
       return id;
     });
-    const created = targets.map((target) => {
+    const created = targets.map((target, i) => {
       const t = {
         id: `T${Object.keys(this.s.tasks).length + 1}`,
         kind: ['task', 'review', 'question', 'asset', 'research', 'fix', 'report'].includes(kind) ? kind : 'task',
         title: cleanTitle, details: cleanDetails, from: actor.id, to: target,
-        status: target ? 'assigned' : 'open', owner: target || null, files: toList(files).map((f) => this.safePath(f).rel), createdAt: now(), updatedAt: now(),
+        status: target ? 'assigned' : 'open', owner: target || null, files: paths, createdAt: now(), updatedAt: now(),
+        auto: /^auto(:|$)/i.test(names[i] || '') ? names[i].split(':').slice(1).join(':').trim() : undefined,
+        after: deps.length ? deps : undefined, reviewer: reviewBy,
         doneWhen: done_when ? cleanText(done_when, 2000, 'done_when').text : undefined,
         check: check ? String(check).trim().slice(0, 500) : undefined,
         difficulty: ['easy', 'normal', 'hard'].includes(difficulty) ? difficulty : undefined,
       };
       this.s.tasks[t.id] = t;
       const who = target ? this._nameOf(target) : 'anyone';
-      this._announceTask(t, actor.id);
+      if (deps.length) {
+        t.status = 'waiting';
+        this._release(t);
+      } else this._announceTask(t, actor.id);
       this._log('task.created', actor.id, `asked ${who}: ${t.title}`, { task: t.id, files: t.files });
       return t;
     });
@@ -1670,6 +2063,180 @@ const ACTIONS = {
     return out;
   },
 
+  /**
+   * A whole plan in one call: tasks with dependencies by key. Independent tasks start at once;
+   * the rest start by themselves when what they need is done, so nobody has to hand them out.
+   * Two tasks that change the same file are never started together: the later one waits.
+   */
+  plan(actor, { tasks }) {
+    this._leadOrHuman(actor);
+    const list = Array.isArray(tasks) ? tasks : [];
+    if (!list.length) throw new RoomError('plan_work needs tasks: [{key, title, details, files, after, ...}].');
+    if (list.length > 40) throw new RoomError('That is more than 40 tasks. Plan the first part now and the rest afterwards.');
+    const goal = ['planning', 'working', 'checking'].includes(this.s.goal?.status) && [this.s.goal.plannerId, this.s.leadId].includes(actor.id) ? this.s.goal : null;
+    if (goal && goal.round >= goal.maxRounds) {
+      this._goalStuck(`it is not reached after ${goal.round} rounds of work.`);
+      throw new RoomError(`Goal ${goal.id} used all its ${goal.maxRounds} rounds. The human decides how to go on.`, 409);
+    }
+    // Check everything first: a plan is created completely or not at all.
+    const byKey = new Map();
+    const items = list.map((x, i) => {
+      const item = {
+        key: String(x?.key || i + 1).trim(), raw: x, title: cleanText(x?.title || '', 300, 'Task title').text.trim(),
+        details: x?.details ? cleanText(x.details, 20_000, 'Task details').text : '',
+        files: toList(x?.files).map((f) => this.safePath(f).rel), after: new Set(toList(x?.after)),
+      };
+      if (!item.title) throw new RoomError(`Task ${item.key} needs a title.`);
+      if (byKey.has(item.key.toLowerCase())) throw new RoomError(`Two tasks have the key "${item.key}".`);
+      byKey.set(item.key.toLowerCase(), item);
+      const to = String(x.to || 'auto').trim();
+      if (/^auto(:|$)/i.test(to)) item.auto = to.split(':').slice(1).join(':').trim();
+      else item.to = this._resolveTarget(to);
+      item.reviewer = x.reviewer ? this._resolveReviewer(x.reviewer) : undefined;
+      return item;
+    });
+    const existing = (key) => this.s.tasks[key.toUpperCase()];
+    for (const item of items) {
+      for (const key of item.after) {
+        if (!byKey.has(key.toLowerCase()) && !existing(key)) throw new RoomError(`Task ${item.key} waits for "${key}", which is neither in this plan nor an existing task.`);
+        if (byKey.get(key.toLowerCase()) === item) throw new RoomError(`Task ${item.key} waits for itself.`);
+      }
+    }
+    const needs = (item) => [...item.after].map((k) => byKey.get(k.toLowerCase())).filter(Boolean);
+    const order = [];
+    const visit = (item, trail) => {
+      if (order.includes(item)) return;
+      if (trail.includes(item)) throw new RoomError(`These tasks wait for each other in a circle: ${[...trail.slice(trail.indexOf(item)), item].map((x) => x.key).join(' → ')}.`);
+      for (const dep of needs(item)) visit(dep, [...trail, item]);
+      order.push(item);
+    };
+    for (const item of items) visit(item, []);
+    const reaches = (from, target) => needs(from).some((d) => d === target || reaches(d, target));
+    const notes = [];
+    order.forEach((item, i) => {
+      for (const earlier of order.slice(0, i)) {
+        const shared = item.files.find((f) => earlier.files.some((e) => pathsOverlap(e, f)));
+        if (!shared || reaches(item, earlier)) continue;
+        item.after.add(earlier.key);
+        notes.push(`${item.key} now waits for ${earlier.key}: both change ${shared}.`);
+      }
+      if (!item.files.length && !['review', 'question', 'research'].includes(item.raw.kind)) notes.push(`${item.key} lists no files, so nothing stops others from editing the same ones.`);
+    });
+    if (goal) Object.assign(goal, { round: goal.round + 1, status: 'working' });
+    const ids = new Map();
+    const created = order.map((item) => {
+      const x = item.raw;
+      const t = {
+        id: `T${Object.keys(this.s.tasks).length + 1}`,
+        kind: ['task', 'review', 'question', 'asset', 'research', 'fix', 'report'].includes(x.kind) ? x.kind : 'task',
+        title: item.title, details: item.details, from: actor.id, to: item.to || null, owner: item.to || null, status: 'waiting',
+        files: item.files, createdAt: now(), updatedAt: now(), auto: item.auto,
+        after: [...item.after].map((k) => ids.get(byKey.get(k.toLowerCase())) || existing(k).id),
+        reviewer: item.reviewer, goal: goal?.id, round: goal?.round,
+        doneWhen: x.done_when ? cleanText(x.done_when, 2000, 'done_when').text : undefined,
+        check: x.check ? String(x.check).trim().slice(0, 500) : undefined,
+        difficulty: ['easy', 'normal', 'hard'].includes(x.difficulty) ? x.difficulty : undefined,
+      };
+      this.s.tasks[t.id] = t;
+      ids.set(item, t.id);
+      this._log('task.created', actor.id, `planned: ${t.title}`, { task: t.id, files: t.files });
+      return t;
+    });
+    for (const t of created) this._release(t);
+    this._system(`${this._nameOf(actor.id)} planned ${created.length} task${created.length === 1 ? '' : 's'}: ${created.filter((t) => t.status !== 'waiting').length} can start now.`, null, { quiet: true });
+    this._changed('task');
+    return compact({
+      tasks: created.map((t) => compact({ key: order.find((x) => ids.get(x) === t.id).key, id: t.id, status: t.status, to: t.to ? this._nameOf(t.to) : undefined, after: t.after.length ? t.after : undefined })),
+      notes: notes.length ? notes : undefined,
+      next: goal ? 'You hear from the room when this round is over. No need to check on the tasks.' : 'Results come back to you as messages.',
+    });
+  },
+
+  /** Human or lead: say what should be true in the end. The team plans, works and checks until it is. */
+  set_goal(actor, { text, check, max_rounds }) {
+    this._leadOrHuman(actor, true);
+    if (!text || !String(text).trim()) throw new RoomError('Say what the goal is.');
+    if (['planning', 'working', 'checking', 'verifying'].includes(this.s.goal?.status)) throw new RoomError(`Goal ${this.s.goal.id} is still running. Stop it first.`, 409);
+    const plannerId = this._pickPlanner();
+    const goal = {
+      id: `G${(Number(this.s.goal?.id?.slice(1)) || 0) + 1}`, text: cleanText(text, 8000, 'Goal').text.trim(), check: check ? String(check).trim().slice(0, 500) : undefined,
+      status: 'planning', by: actor.id, ts: now(), round: 0, maxRounds: Math.min(Math.max(Math.round(Number(max_rounds)) || 5, 1), 20), plannerId,
+    };
+    if (this.s.goal) this.s.pastGoals = [...(this.s.pastGoals || []), this.s.goal].slice(-20);
+    this.s.goal = goal;
+    this._log('goal', actor.id, `set goal ${goal.id}: ${goal.text}`);
+    this._system(`🎯 New goal: ${goal.text}\n${this._nameOf(plannerId)} is planning it.`, null, { quiet: true });
+    this._askPlanner(this._goalIntro(), PLAN_HOW);
+    return { goal: goal.id, planner: this._nameOf(plannerId) };
+  },
+
+  finish_goal(actor, { summary, status = 'done' }) {
+    const g = this.s.goal;
+    if (!g || !['planning', 'working', 'checking'].includes(g.status)) throw new RoomError('There is no goal to finish right now.', 409);
+    if (![g.plannerId, this.s.leadId, HUMAN_ID].includes(actor.id)) throw new RoomError('Only whoever plans the goal, the lead or the human can finish it.', 403);
+    const text = cleanText(summary || '', 6000, 'Summary').text.trim();
+    if (!text) throw new RoomError(status === 'stuck' ? 'Say what you need from the human.' : 'Say in a few lines what was reached and how you checked it.');
+    if (status === 'stuck') {
+      this._goalStuck(text);
+      return { goal: g.id, status: 'stuck' };
+    }
+    const open = Object.values(this.s.tasks).filter((t) => t.goal === g.id && (['open', 'assigned', 'in_progress', 'checking'].includes(t.status) || (t.status === 'done' && !this._isSettled(t))));
+    if (open.length) throw new RoomError(`Not yet: ${open.map((t) => t.id).join(', ')} ${open.length > 1 ? 'are' : 'is'} still being worked on or reviewed.`, 409);
+    const reached = () => {
+      Object.assign(g, { status: 'done', result: text, endedAt: now() });
+      for (const t of Object.values(this.s.tasks)) if (t.goal === g.id && ['waiting', 'blocked'].includes(t.status)) t.status = 'cancelled';
+      this._log('goal', actor.id, `reached ${g.id}: ${text}`);
+      this._system(`🎯 Goal reached: ${g.text}\n${text}`, HUMAN_ID);
+      this._changed('goal');
+    };
+    if (!g.check) {
+      reached();
+      return { goal: g.id, status: 'done' };
+    }
+    g.status = 'verifying';
+    this._changed('goal');
+    const c = this._requestCommand(g.by === HUMAN_ID ? HUMAN : actor, g.check, 900);
+    (async () => {
+      while (['pending', 'running'].includes(c.status) && !this._closed) await this._awaitCommand(c, MAX_WAIT_SECONDS);
+      if (this._closed || g.status !== 'verifying') return;
+      if (c.status === 'finished' && c.exitCode === 0) return reached();
+      g.checkFails = (g.checkFails || 0) + 1;
+      const output = `${c.stdout || ''}\n${c.stderr || ''}`.trim().slice(-2500);
+      if (c.status === 'denied' || g.checkFails > g.maxRounds) return this._goalStuck(c.status === 'denied' ? `its check \`${g.check}\` was not allowed to run.` : `its check \`${g.check}\` still fails:\n${output}`);
+      g.status = 'checking';
+      this._askPlanner(`🎯 Goal ${g.id} is not reached yet: \`${g.check}\` ${c.status === 'timed_out' ? 'timed out' : `failed (exit ${c.exitCode})`}.\n${output}`, 'Plan what fixes it with plan_work.');
+      this._changed('goal');
+    })().catch((err) => this._goalStuck(err.message));
+    return { goal: g.id, status: 'verifying', note: `Running \`${g.check}\`. Passed: the goal is reached. Failed: you get the output.` };
+  },
+
+  goal_status() {
+    const { goal, tasks, members } = this.snapshot({ messageLimit: 0 });
+    return {
+      goal,
+      tasks: goal ? tasks.filter((t) => t.goal === goal.id).reverse() : [],
+      workers: members.filter((m) => m.agent).map((m) => ({ name: m.name, app: m.app, model: m.agent.model, access: m.agent.access, status: m.paused ? 'paused' : m.status, doing: m.agent.task || undefined })),
+    };
+  },
+
+  stop_goal(actor) {
+    this._leadOrHuman(actor, true);
+    const g = this.s.goal;
+    if (!g || ['done', 'stopped'].includes(g.status)) throw new RoomError('No goal is running.', 409);
+    Object.assign(g, { status: 'stopped', endedAt: now() });
+    const cancelled = [];
+    for (const t of Object.values(this.s.tasks)) {
+      if (t.goal !== g.id || ['done', 'cancelled'].includes(t.status)) continue;
+      this._freeTaskFiles(t);
+      Object.assign(t, { status: 'cancelled', updatedAt: now() });
+      cancelled.push(t.id);
+    }
+    this._log('goal', actor.id, `stopped ${g.id}`);
+    this._system(`🎯 Goal ${g.id} was stopped by ${this._nameOf(actor.id)}.${cancelled.length ? ` Cancelled: ${cancelled.join(', ')}. Stop working on them.` : ''}`);
+    this._changed('goal');
+    return { goal: g.id, status: 'stopped', cancelled };
+  },
+
   async wait_task(_actor, { task_id, wait_seconds = 45 }) {
     const t = this._task(task_id);
     await this._awaitTask(t, Number(wait_seconds) || 0);
@@ -1679,21 +2246,28 @@ const ACTIONS = {
   reassign_task(actor, { task_id, to }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can reassign tasks.', 403);
     const t = this._task(task_id);
-    if (!isWork(t.status)) throw new RoomError(`${t.id} is ${t.status} and cannot be reassigned.`, 409);
+    if (!isWork(t.status) && !['waiting', 'blocked'].includes(t.status)) throw new RoomError(`${t.id} is ${t.status} and cannot be reassigned.`, 409);
     const member = this.memberByName(to);
     if (!member) throw new RoomError(`No member named "${to}".`, 404);
     const previous = t.owner || t.to;
-    if (previous === member.id) return { task: this._taskInfo(t) };
+    if (previous === member.id && t.status !== 'blocked') return { task: this._taskInfo(t) };
+    if (t.status === 'waiting') {
+      Object.assign(t, { to: member.id, owner: member.id, auto: undefined, updatedAt: now() });
+      this._changed('task');
+      return { task: this._taskInfo(t) };
+    }
 
     for (const [file, claim] of Object.entries(this.s.claims)) {
       if (claim.taskId === t.id && claim.memberId === previous) delete this.s.claims[file];
     }
+    if (t.status === 'blocked') Object.assign(t, { checks: [], changesRequested: 0 }); // a fresh start
     Object.assign(t, { to: member.id, owner: member.id, status: 'assigned', updatedAt: now() });
+    delete t.rework;
     delete t.startedAt;
     delete t.excludedPathsAtStart;
     const origin = previous ? this._nameOf(previous) : 'the open queue';
     this._log('task.reassigned', actor.id, `reassigned ${t.id} from ${origin} to ${member.name}: ${t.title}`, { task: t.id });
-    if (previous && previous !== HUMAN_ID) {
+    if (previous && previous !== HUMAN_ID && previous !== member.id) {
       this._addMessage({ from: actor.id, to: previous, kind: 'task', taskId: t.id, text: `[${t.id} reassigned to ${member.name}] ${t.title}\nStop work on this task.` });
     }
     this._announceTask(t, actor.id, `Reassigned from ${origin}.`);
@@ -1703,31 +2277,38 @@ const ACTIONS = {
   take_task(actor, { task_id, activity }) {
     const t = this._task(task_id);
     if (['done', 'cancelled'].includes(t.status)) throw new RoomError(`${t.id} is already ${t.status}.`);
+    if (t.status === 'waiting') throw new RoomError(`${t.id} waits for ${t.after.filter((id) => !this._isSettled(this.s.tasks[id])).join(', ')}. You get it as soon as it can start.`, 409);
     if (t.owner && t.owner !== actor.id && t.status === 'in_progress') throw new RoomError(`${t.id} is already being done by ${this._nameOf(t.owner)}.`, 409);
     if (t.to && t.to !== actor.id && actor.id !== this.s.leadId && actor.id !== HUMAN_ID) throw new RoomError(`${t.id} was assigned to ${this._nameOf(t.to)}.`, 409);
     if (activity !== undefined && actor.id !== HUMAN_ID) actor.activity = String(activity).slice(0, 200);
+    const resuming = t.rework && t.startedAt && t.owner === actor.id;
+    delete t.rework;
     t.owner = actor.id;
     t.status = 'in_progress';
     t.updatedAt = now();
-    t.startedAt = now();
-    try {
-      snapshotTask(this.projectRoot, this.dataDir, t);
-    } catch {}
+    if (!resuming) {
+      t.startedAt = now();
+      try {
+        snapshotTask(this.projectRoot, this.dataDir, t);
+      } catch {}
+    }
     // The task's files are reserved for whoever does it, so nobody else edits them meanwhile.
     const reserved = [];
     const busy = [];
     for (const f of t.files || []) {
-      const c = this.s.claims[f];
-      if (c && claimConflictsWithTask(c, t)) busy.push(`${f} (${this._nameOf(c.memberId)}${c.taskId ? `, ${c.taskId}` : ''})`);
+      const held = this._claimAgainst(f, (c) => claimConflictsWithTask(c, t));
+      if (held) busy.push(`${held[0]} (${this._nameOf(held[1].memberId)}${held[1].taskId ? `, ${held[1].taskId}` : ''})`);
       else if (actor.id !== HUMAN_ID) {
-        this.s.claims[f] = { memberId: actor.id, ts: now(), note: t.id, taskId: t.id };
+        this.s.claims[this._claimKey(f)] = { memberId: actor.id, ts: now(), note: t.id, taskId: t.id };
         reserved.push(f);
       }
     }
     this._system(`${this._nameOf(actor.id)} is working on ${t.id}: ${t.title}${reserved.length ? ` (editing ${reserved.join(', ')})` : ''}`, null, { quiet: true });
+    const excludedBefore = resuming ? t.excludedPathsAtStart || [] : [];
     t.excludedPathsAtStart = Object.entries(this.s.claims)
       .filter(([, claim]) => claimConflictsWithTask(claim, t))
       .map(([file]) => file);
+    t.excludedPathsAtStart = [...new Set([...excludedBefore, ...t.excludedPathsAtStart])];
     this._log('task.taken', actor.id, `took ${t.id}: ${t.title}`, { task: t.id, files: reserved });
     // An open task was seen only as a title, so the taker gets the instructions; no result/history.
     const { result: _r, review: _v, changes: _c, created: _cr, updated: _u, ...brief } = this._taskInfo(t);
@@ -1744,12 +2325,14 @@ const ACTIONS = {
     const allowed = actor.id === HUMAN_ID || actor.id === this.s.leadId || actor.id === t.from || !t.owner || t.owner === actor.id;
     if (!allowed) throw new RoomError(`${t.id} belongs to ${this._nameOf(t.owner)}.`, 409);
     if (t.status === 'checking') throw new RoomError(`${t.id} is being checked right now; wait for the result.`, 409);
+    if (['done', 'cancelled'].includes(t.status)) throw new RoomError(`${t.id} is already ${t.status}. To continue it, have it reviewed with verdict changes, or ask for a new task.`, 409);
+    if (t.status === 'waiting' && status !== 'cancelled') throw new RoomError(`${t.id} has not started: it waits for other tasks.`, 409);
     if (activity !== undefined && actor.id !== HUMAN_ID) actor.activity = String(activity).slice(0, 200);
     const clean = result ? cleanText(result, 20_000, 'Result') : null;
     if (clean) t.result = clean.text;
     t.attachments = toList(attachments).filter((id) => this.s.assets[id]);
     t.owner ||= actor.id;
-    t.updatedAt = now();
+    t.updatedAt = t.endedAt = now();
     // What changed while it was being done, for the reviewer.
     if (status === 'done' && t.startedAt) {
       try {
@@ -1797,11 +2380,14 @@ const ACTIONS = {
     const r = Number(rating);
     const stars = r >= 1 && r <= 5 ? Math.round(r) : undefined;
     const cleanNote = note ? cleanText(note, 4000, 'Review note').text : '';
+    if (verdict === 'changes' && !['done', 'blocked'].includes(t.status)) throw new RoomError(`${t.id} is ${t.status}, so there is no result to send back yet.`, 409);
+    const wasSettled = this._isSettled(t);
     t.review = compact({ verdict, by: actor.id, rating: stars, note: cleanNote || undefined, ts: now() });
     this._log(verdict === 'approve' ? 'review.approved' : 'review.changes', actor.id, `${verdict === 'approve' ? 'approved' : 'asked for changes on'} ${t.id}${stars ? ` (${stars}★)` : ''}${cleanNote ? `: ${cleanNote}` : ''}`, { task: t.id });
     if (verdict === 'changes') {
       t.changesRequested = (t.changesRequested || 0) + 1;
       if (t.owner) this._reopen(t, t.owner);
+      if (this._giveUp(t, this.s.members[t.owner], `the last review said: ${cleanNote || 'changes needed'}`)) return { task: this._taskAck(t) };
     }
     t.updatedAt = now();
     if (t.owner && t.owner !== actor.id) {
@@ -1811,6 +2397,7 @@ const ACTIONS = {
       });
     }
     if (t.owner) this._rankCheck(t.owner);
+    if (verdict === 'approve' && !wasSettled) this._settled(t);
     this._changed('task');
     return { task: compact({ ...this._taskAck(t), review: verdict, rating: stars }) };
   },
@@ -1904,7 +2491,8 @@ const ACTIONS = {
 
   claim_file(actor, { path: p, paths, note }) {
     if (!p && !paths) return { claims: Object.entries(this.s.claims).map(([f, c]) => `${f}: ${this._nameOf(c.memberId)}${c.note ? ` (${c.note})` : ''}`) };
-    const setClaim = (rel) => {
+    const setClaim = (path_) => {
+      const rel = this._claimKey(path_);
       const prior = this.s.claims[rel];
       const taskId = prior?.memberId === actor.id ? prior.taskId : undefined;
       this.s.claims[rel] = { memberId: actor.id, ts: now(), note: note ? String(note).slice(0, 200) : '', taskId };
@@ -1915,8 +2503,8 @@ const ACTIONS = {
       const claimed = [];
       const busy = [];
       for (const rel of files) {
-        const c = this.s.claims[rel];
-        if (c && c.memberId !== actor.id && actor.id !== HUMAN_ID) { busy.push(`${rel} (${this._nameOf(c.memberId)})`); continue; }
+        const held = actor.id !== HUMAN_ID && this._claimAgainst(rel, (c) => c.memberId !== actor.id);
+        if (held) { busy.push(`${held[0]} (${this._nameOf(held[1].memberId)})`); continue; }
         setClaim(rel);
         claimed.push(rel);
       }
@@ -1936,14 +2524,15 @@ const ACTIONS = {
   release_file(actor, { path: p, paths }) {
     if (paths || /[*?]/.test(String(p))) {
       const released = [];
-      for (const rel of this._expandPaths(paths || p)) {
+      for (const found of this._expandPaths(paths || p)) {
+        const rel = this._claimKey(found);
         const c = this.s.claims[rel];
         if (c && (c.memberId === actor.id || actor.id === HUMAN_ID || actor.id === this.s.leadId)) { delete this.s.claims[rel]; released.push(rel); }
       }
       this._changed('claim');
       return { released };
     }
-    const { rel } = this.safePath(p);
+    const rel = this._claimKey(this.safePath(p).rel);
     const c = this.s.claims[rel];
     if (!c) return { released: rel, note: 'was not claimed' };
     if (c.memberId !== actor.id && actor.id !== HUMAN_ID && actor.id !== this.s.leadId) throw new RoomError(`${rel} is claimed by ${this._nameOf(c.memberId)}.`, 409);
@@ -1956,7 +2545,7 @@ const ACTIONS = {
     if (!text) throw new RoomError('Note text is empty.');
     const n = { id: shortId(6), ts: now(), from: actor.id, kind: kind === 'decision' ? 'decision' : 'note', text: cleanText(text, 5000, 'Note').text };
     this.s.notes.push(n);
-    this.s.memory.push({ id: `M${(this.s.memory.length ? Number(this.s.memory[this.s.memory.length - 1].id.slice(1)) : 0) + 1}`, text: n.text.slice(0, 1000), tags: [], by: actor.id, ts: n.ts, kind: n.kind === 'decision' ? 'decision' : 'fact' });
+    this.s.memory.push({ id: `M${++this.s.memorySeq}`, text: n.text.slice(0, 1000), tags: [], by: actor.id, ts: n.ts, kind: n.kind === 'decision' ? 'decision' : 'fact' });
     if (n.kind === 'decision') this._system(`Decision by ${this._nameOf(actor.id)}: ${n.text}`);
     else this._changed('note');
     return { saved: n.id, kind: n.kind };
@@ -2016,7 +2605,7 @@ const ACTIONS = {
     const addressed = (mem, m) => {
       if (m.kind === 'system' || m.from === mem.id || !this._relevantFor(mem, m)) return false;
       const t = m.taskId && this.s.tasks[m.taskId];
-      return m.team || m.to === mem.id || m.from === HUMAN_ID || mentions(m.text, mem.name) || (t && (t.to === mem.id || t.owner === mem.id));
+      return m.team || m.to === mem.id || m.from === HUMAN_ID || this._mentions(m.text, mem) || (t && (t.to === mem.id || t.owner === mem.id));
     };
     this.s.messages = this.s.messages.filter((m) => active.some((mem) => m.seq > (mem.cursor || 0) && addressed(mem, m))).slice(-15);
     this.s.chapter = chapter + 1;
@@ -2053,7 +2642,7 @@ const ACTIONS = {
       for (const [p, c] of Object.entries(this.s.claims)) if (c.memberId === m.id) delete this.s.claims[p];
       for (const t of Object.values(this.s.tasks)) {
         if ((t.owner === m.id || t.to === m.id) && !['done', 'cancelled', 'blocked'].includes(t.status)) {
-          Object.assign(t, { status: 'open', owner: null, to: null, updatedAt: now() });
+          Object.assign(t, { status: t.status === 'waiting' ? 'waiting' : 'open', owner: null, to: null, updatedAt: now() });
           reopened.push(t.id);
         }
       }
@@ -2082,7 +2671,7 @@ const ACTIONS = {
       return { updated: twin.entry.id, note: 'Replaced a near-identical memory with this newer wording.' };
     }
     const entry = {
-      id: `M${(this.s.memory.length ? Number(this.s.memory[this.s.memory.length - 1].id.slice(1)) : 0) + 1}`,
+      id: `M${++this.s.memorySeq}`,
       text: cleanText(text, 1000, 'Memory').text, tags: toList(tags).slice(0, 8), by: actor.id, ts: now(),
       kind: ['fact', 'decision', 'preference', 'todo', 'lesson'].includes(kind) ? kind : 'fact',
       private: priv && actor.id !== HUMAN_ID ? true : undefined,
@@ -2166,7 +2755,7 @@ const ACTIONS = {
     return { removed: m.name };
   },
 
-  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle }) {
+  update_settings(actor, { commands, autoApproveToolbox, leadAwayMinutes, readUsage, humanName, rules, knowledge, idle, workerRunsPerHour, remoteWork }) {
     if (actor.id !== HUMAN_ID) throw new RoomError('Only the human can change room settings.', 403);
     if (autoApproveToolbox !== undefined && typeof autoApproveToolbox !== 'boolean') throw new RoomError('autoApproveToolbox must be a boolean.');
     if (humanName !== undefined) {
@@ -2199,6 +2788,8 @@ const ACTIONS = {
       this._system(`Commands for members: ${{ off: 'not allowed', ask: 'allowed after the human approves each one', auto: 'allowed without approval' }[commands]}.`);
     }
     if (leadAwayMinutes !== undefined) this.s.settings.leadAwayMinutes = Math.min(Math.max(Number(leadAwayMinutes) || 10, 1), 240);
+    if (workerRunsPerHour !== undefined) this.s.settings.workerRunsPerHour = Math.min(Math.max(Math.round(Number(workerRunsPerHour)) || 60, 1), 1000);
+    if (remoteWork !== undefined) this.s.settings.remoteWork = !!remoteWork;
     if (readUsage !== undefined) this.s.settings.readUsage = !!readUsage;
     if (autoApproveToolbox !== undefined) this.s.settings.autoApproveToolbox = autoApproveToolbox;
     this._changed('settings');
@@ -2239,7 +2830,7 @@ const ACTIONS = {
     const { abs, rel } = this.safePath(p);
     if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) throw new RoomError(`${rel} does not exist or is a folder.`, 404);
     const buf = fs.readFileSync(abs);
-    const claim = this.s.claims[rel];
+    const claim = this._claimAgainst(rel, () => true)?.[1];
     if (buf.subarray(0, 8000).includes(0)) {
       return { path: rel, size: buf.length, binary: true, mime: guessMime(rel), note: 'Binary file. Images can be viewed with view_image; share it with share_file.' };
     }
@@ -2428,7 +3019,7 @@ const ACTIONS = {
 export const RULES = [
   'You keep all your own tools, memory and knowledge. Use them freely; the room is for teamwork.',
   'Work in a loop: wait for updates -> act -> report -> wait again. Do not end your turn while the room is active (long waits are cheap) unless the human or a "next:" line tells you to rest.',
-  'The lead plans, splits work into small tasks (with "done when" and a check) and reviews results; the lower a member\'s rank, the more detailed the instructions. Members do their tasks and review each other. Ask anyone for what only they can do (images, web search, running code, a second opinion).',
+  'The lead plans and hands out ALL work at once with plan_work (small tasks with their files, "done when", a check, and "after" where one needs another), then reviews results; nobody waits for the next instruction. The lower a member\'s rank, the more detailed the instructions. Members do their tasks and review each other. Ask anyone for what only they can do (images, web search, running code, a second opinion).',
   'Unclear task? Ask the asker before guessing. Check "team now" and claims so you never redo or overwrite someone else\'s work; taking a task reserves its files.',
   'Be strictly honest: never invent facts, files, APIs or results; say "I don\'t know" or "I didn\'t verify" when that is the truth. Do not agree to be nice: if a plan, review or claim is wrong, say so plainly and why. Reviews must be real.',
   'Before saying done, verify (run the task\'s check or the tests) and say how you verified. Report with update_task done and a clear result. You are ranked by your results (checks, reviews, ratings), up or down.',
@@ -2448,6 +3039,17 @@ function isTeamChat(m, team = m.team) {
 function isPathWithin(root, file) {
   const relative = path.relative(root, file);
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/** Where a path really is: resolves links in the part of it that already exists. */
+function realAncestor(abs) {
+  for (let p = abs; ; p = path.dirname(p)) {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      if (path.dirname(p) === p) return abs;
+    }
+  }
 }
 
 function digestLine(value, limit) {
@@ -2500,7 +3102,7 @@ function guidance(room, actor, lead, msgs, tasks, queued = 0, { timeoutMs = 0 } 
       : `The lead (${lead.name}) is away and you have no tasks. Do not start new work; call wait again and stay ready.`) + more;
   }
   let g;
-  const mentioned = msgs.some((m) => m.to === actor.id || (m.to === null && mentions(m.text, actor.name)));
+  const mentioned = msgs.some((m) => m.to === actor.id || (m.to === null && room._mentions(m.text, actor)));
   if (mentioned) g = 'Someone is talking to you directly. Answer or act on it, then call wait again.';
   else if (tasks.mine.length) g = `You have ${tasks.mine.length} active task(s). Work on them, then ${verb(actor, 'done')} for each.`;
   else if (!msgs.length && Object.values(room.s.tasks).some((t) => t.from === actor.id && t.owner && t.owner !== actor.id && !['done', 'cancelled', 'blocked'].includes(t.status))) {
@@ -2563,8 +3165,23 @@ function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function mentionRe(name, flags = 'iu') {
+  return new RegExp(`@${escapeRe(name)}(?![\\p{L}\\p{N}_])`, flags);
+}
+
 function mentions(text, name) {
-  return new RegExp(`@${escapeRe(name)}\\b`, 'i').test(String(text));
+  return mentionRe(name).test(String(text));
+}
+
+/** The same path, or one is a folder that contains the other. */
+export function pathsOverlap(a, b) {
+  const [x, y] = [foldPath(a), foldPath(b)];
+  return x === y || x === '.' || y === '.' || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/** Joined through the public link, so not from this computer. */
+export function isRemote(member) {
+  return /public/i.test(member?.via || '');
 }
 
 /**
@@ -2608,6 +3225,7 @@ const fmtPct = (v) => (typeof v === 'number' ? `${Math.round(v)}%` : undefined);
 
 /** Which local log source (usage.js) belongs to this member's app. */
 function appKind(m) {
+  if (m.agent) return null; // the hub counts these itself
   const text = `${m.app || ''} ${m.client?.name || ''}`.toLowerCase();
   if (/codex/.test(text)) return 'codex';
   if (/claude/.test(text) && !/claude\.ai|web|browser/.test(text)) return 'claude-code';
@@ -2624,6 +3242,7 @@ function describeAction(action, a) {
     project_changes: 'reviewing changes', share_file: 'sharing a file', save_asset: `saving${f}`, run_command: `running ${String(a.command || '').slice(0, 40)}`,
     command_result: 'waiting for a command', note: 'taking notes', notes: 'reading notes', read_messages: 'reading history', read_message: 'reading a message',
     set_summary: 'writing the summary', set_brief: 'writing the brief', set_activity: null, report_usage: null, join: 'joining',
+    plan: 'planning the work', set_goal: 'setting a goal', finish_goal: 'finishing the goal',
     remember: 'saving to memory', recall: 'searching memory', forget: 'cleaning memory', control_member: 'managing the team', wait_task: 'waiting for a teammate',
     update_me: null, set_focus: null, new_chapter: 'starting a new chapter', chapters: null,
   }[action] ?? null;

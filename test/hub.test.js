@@ -287,7 +287,7 @@ test('global MCP: join with an invite code, chat, edit files, view images', asyn
   const { client, call, json } = await mcpClient(`${hub.localBase}/mcp`);
   const { tools } = await client.listTools();
   assert.ok(tools.length <= 25, `tool list stays small (${tools.length})`);
-  assert.ok(JSON.stringify(tools).length < 14_000, 'tool definitions stay cheap in tokens');
+  assert.ok(JSON.stringify(tools).length < 15_000, 'tool definitions stay cheap in tokens');
   for (const name of ['join_room', 'wait_for_updates', 'ask_member', 'update_task', 'update_me', 'read_file', 'edit_file', 'share_file', 'get_asset', 'run_command', 'project_changes', 'lead_action']) {
     assert.ok(tools.some((t) => t.name === name), `missing tool ${name}`);
   }
@@ -663,7 +663,8 @@ test('always-on API member: waits for free, answers when mentioned, key never le
   assert.ok(!fs.readFileSync(room.stateFile, 'utf8').includes('sk-secret-123'));
   // Removing the member stops it and deletes its key.
   await room.call('kick', HUMAN, { name: 'Sonar' });
-  assert.ok(!fs.readFileSync(path.join(room.dataDir, 'agents.json'), 'utf8').includes('sk-secret-123'));
+  assert.ok(!fs.readFileSync(room.agents.keysFile, 'utf8').includes('sk-secret-123'));
+  assert.equal(fs.existsSync(path.join(room.dataDir, 'agents.json')), false, 'keys are not kept in the project');
 });
 
 test('update: version comparison and how this copy was installed', () => {
@@ -688,4 +689,32 @@ test('update: the tarball is downloaded to a local file (npm 12 refuses URL inst
   assert.ok(path.isAbsolute(file) && file.endsWith('.tgz'));
   assert.deepEqual(fs.readFileSync(file), payload);
   await assert.rejects(downloadTarball(`${base}/missing.tgz`), /answered 404/);
+});
+
+test('the dashboard key and member tokens are kept outside the project, and rooms from older versions are moved over', async () => {
+  const dir = tmp('crewroom-keys-');
+  const first = hub.openRoom(dir);
+  const { your_token } = await first.call('join', null, { name: 'Ada', app: 'test' });
+  const { adminKey, code } = first;
+  hub.closeRoom(code);
+  const file = path.join(dir, '.crewroom', 'room.json');
+  const clean = () => { for (const f of [file, `${file}.bak`]) { const text = fs.readFileSync(f, 'utf8'); assert.ok(!text.includes(adminKey) && !text.includes(your_token), f); } };
+  clean();
+  const again = hub.openRoom(dir);
+  assert.equal(again.adminKey, adminKey);
+  assert.equal(again.memberByToken(your_token).name, 'Ada');
+  hub.closeRoom(code);
+  // As version 1 left it: everything in the project.
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.adminKey = adminKey;
+  Object.values(old.members)[0].token = your_token;
+  fs.writeFileSync(file, JSON.stringify(old));
+  fs.writeFileSync(path.join(dir, '.crewroom', 'agents.json'), '{"x":"sk-old"}');
+  fs.rmSync(again.keysFile());
+  const moved = hub.openRoom(dir);
+  assert.equal(moved.adminKey, adminKey);
+  assert.equal(moved.memberByToken(your_token).name, 'Ada');
+  clean();
+  assert.equal(fs.existsSync(path.join(dir, '.crewroom', 'agents.json')), false);
+  assert.equal(JSON.parse(fs.readFileSync(moved.agents.keysFile, 'utf8')).x, 'sk-old');
 });

@@ -76,6 +76,7 @@ Every call: POST ${api}/<action> with a JSON body and the header
   curl -s -X POST ${api}/send -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"hi team"}'
 
 Actions: join, wait, send {text,to}, ask {to,title,details,kind,files}, take_task {task_id},
+plan {tasks:[{key,title,details,files,after,to,done_when,check}]} (lead), set_goal {text,check} (lead),
 finish_task {task_id,result,status,attachments}, list_tasks, status, set_activity {activity,status},
 claim_file {path,note}, release_file {path}, note {text,kind}, notes, read_messages,
 share_file {path|url|base64|text,name,message,to}, save_asset {asset_id,path}, list_assets,
@@ -104,6 +105,8 @@ on your computer, or add ${links.public_mcp || '<the public MCP link from the da
    gets everything). Keep messages short. The lead keeps a short room summary
    (set_summary) so nobody has to reread the whole chat. Store facts with
    remember and look them up with recall instead of asking again.
+   Leading? Hand out all the work in one call with plan_work (tasks with "after" start by
+   themselves when what they need is done), or set a goal (lead_action goal) with a check.
 7. Share the work: hand tasks out (ask_member, to "auto:<skill>" picks someone free)
    rather than doing everything yourself. The lead can pause or stop any member.
 

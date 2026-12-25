@@ -1121,3 +1121,143 @@ test('send supports reply_to + activity, and task actions update activity withou
   assert.equal(claude.activity, 'planning next step');
   room.close();
 });
+
+// ---------- 2.0: plans, dependencies, reviews, recovery ----------
+
+test('a plan is created completely or not at all, and parallel tasks never share a file', async () => {
+  const { room, members: [lead, a, b] } = await setup('Mia', 'Ann', 'Bob');
+  const plan = (tasks) => room.call('plan', lead, { tasks });
+  await assert.rejects(plan([{ key: 'a', title: 'A', after: ['b'] }, { key: 'b', title: 'B', after: ['a'] }]), /in a circle: a → b → a/);
+  await assert.rejects(plan([{ key: 'a', title: 'A' }, { key: 'b', title: 'B', after: ['zzz'] }]), /neither in this plan nor an existing task/);
+  await assert.rejects(plan([{ key: 'a', title: 'A' }, { key: 'A', title: 'B' }]), /Two tasks have the key/);
+  await assert.rejects(room.call('plan', a, { tasks: [{ title: 'x' }] }), /lead/i);
+  assert.deepEqual(room.s.tasks, {});
+  const r = await plan([
+    { key: 'one', title: 'One', files: ['src/app.js'], to: 'Ann' },
+    { key: 'two', title: 'Two', files: ['src'], to: 'Bob' },
+    { key: 'three', title: 'Three', files: ['docs/x.md'], after: ['one', 'two'], to: 'Ann' },
+  ]);
+  assert.match(r.notes[0], /two now waits for one: both change src/);
+  assert.deepEqual(r.tasks.map((t) => t.status), ['assigned', 'waiting', 'waiting']);
+  await assert.rejects(room.call('take_task', b, { task_id: 'T2' }), /waits for T1/);
+  await room.call('take_task', a, { task_id: 'T1' });
+  await room.call('finish_task', a, { task_id: 'T1', result: 'one is ready' });
+  assert.equal(room.s.tasks.T2.status, 'assigned');
+  assert.equal(room.s.tasks.T3.status, 'waiting');
+  const forBob = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(forBob.new_messages.some((m) => /builds on:[\s\S]*one is ready/.test(m.text)), 'Bob is told what came before');
+  room.close();
+});
+
+test('a task with a reviewer holds back what depends on it until it is approved', async () => {
+  const { room, members: [lead, a, b] } = await setup('Mia', 'Ann', 'Bob');
+  await room.call('ask', lead, { to: 'Ann', title: 'Risky', reviewer: 'Bob' });
+  await room.call('ask', lead, { to: 'Bob', title: 'Next', after: ['T1'] });
+  assert.equal(room.s.tasks.T2.status, 'waiting');
+  await room.call('finish_task', a, { task_id: 'T1', result: 'done' });
+  assert.equal(room.s.tasks.T2.status, 'waiting');
+  const forBob = await room.call('wait', b, { timeout_seconds: 0 });
+  assert.ok(forBob.new_messages.some((m) => m.kind === 'review' && m.task_id === 'T1'));
+  await room.call('review_task', b, { task_id: 'T1', verdict: 'approve' });
+  assert.equal(room.s.tasks.T2.status, 'assigned');
+  room.close();
+});
+
+test('a goal: the planner hears once per round, and stopping it cancels its open tasks', async () => {
+  const { room, members: [lead, a] } = await setup('Mia', 'Ann');
+  await room.call('set_goal', HUMAN, { text: 'Ship it' });
+  assert.equal(room.s.goal.plannerId, lead.id);
+  await assert.rejects(room.call('set_goal', HUMAN, { text: 'Another' }), /still running/);
+  await room.call('plan', lead, { tasks: [{ key: 'a', title: 'A', to: 'Ann' }, { key: 'b', title: 'B', to: 'Ann' }] });
+  await room.call('wait', lead, { timeout_seconds: 0 });
+  await room.call('finish_task', a, { task_id: 'T1', result: 'r1' });
+  assert.equal((await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.filter((m) => m.to === 'Mia').length, 0, 'no wake-up per task');
+  await room.call('finish_task', a, { task_id: 'T2', result: 'r2' });
+  const report = (await room.call('wait', lead, { timeout_seconds: 0 })).new_messages.find((m) => m.kind === 'goal');
+  assert.match(report.text, /round 1 of at most 5 is over[\s\S]*T1 done[\s\S]*r1[\s\S]*T2 done/);
+  await room.call('plan', lead, { tasks: [{ title: 'C', to: 'Ann' }] });
+  await assert.rejects(room.call('finish_goal', lead, { summary: 'x' }), /Not yet: T3/);
+  await room.call('stop_goal', HUMAN);
+  assert.deepEqual([room.s.goal.status, room.s.tasks.T3.status, room.s.tasks.T1.status], ['stopped', 'cancelled', 'done']);
+  room.close();
+});
+
+test('work handed out automatically moves on when its owner is paused', async () => {
+  const { room, members: [lead, a, b] } = await setup('Mia', 'Ann', 'Bob');
+  await room.call('ask', lead, { to: 'auto', title: 'Do it' });
+  const t = room.s.tasks.T1;
+  const first = t.to;
+  await room.call('control_member', HUMAN, { name: room._nameOf(first), action: 'pause' });
+  room._tick();
+  assert.equal(t.to, first, 'not at once');
+  t.updatedAt -= 5 * 60_000;
+  room._tick();
+  assert.equal(t.to, first === a.id ? b.id : a.id);
+  room.close();
+});
+
+test('claims: other letter case and folders count as the same place', async () => {
+  const { room, members: [a, b] } = await setup('Ann', 'Bob');
+  fs.mkdirSync(path.join(room.projectRoot, 'src'));
+  fs.writeFileSync(path.join(room.projectRoot, 'src', 'app.js'), '1');
+  await room.call('claim_file', a, { path: 'src' });
+  await assert.rejects(room.call('write_file', b, { path: 'src/new.js', content: 'x' }), /src is being edited by Ann/);
+  await room.call('write_file', b, { path: 'srcs.js', content: 'x' });
+  if (['win32', 'darwin'].includes(process.platform)) await assert.rejects(room.call('claim_file', b, { path: 'SRC/App.js' }), /being edited by Ann/);
+  room.close();
+});
+
+test('rework keeps the first baseline, so the reviewer sees the whole change', async () => {
+  const { room, members: [lead, a] } = await setup('Mia', 'Ann');
+  const file = path.join(room.projectRoot, 'index.js');
+  await room.call('ask', lead, { to: 'Ann', title: 'Edit', files: ['index.js'] });
+  for (const text of ['two\nthree\n', 'four\n']) {
+    await room.call('take_task', a, { task_id: 'T1' });
+    fs.appendFileSync(file, text);
+    await room.call('finish_task', a, { task_id: 'T1', result: 'x' });
+    if (text.startsWith('two')) await room.call('review_task', lead, { task_id: 'T1', verdict: 'changes', note: 'more' });
+  }
+  assert.equal(room.s.tasks.T1.changes[0].added, 3);
+  await assert.rejects(room.call('finish_task', a, { task_id: 'T1', result: 'again' }), /already done/);
+  room.close();
+});
+
+test('a damaged room file is set aside and the last good copy is used', async () => {
+  const { room } = await setup('Ann');
+  const { projectRoot, code } = room;
+  room.close();
+  fs.writeFileSync(room.stateFile, '{"code": "AB');
+  const again = new Room({ projectRoot });
+  assert.equal(again.code, code);
+  assert.ok(again.memberByName('Ann'));
+  assert.ok(again.s.messages.some((m) => /restored from the last good copy/.test(m.text)));
+  assert.ok(fs.readdirSync(again.dataDir).some((f) => /^room\.damaged-/.test(f)));
+  again.close();
+});
+
+test('"@Claude 2" is not for Claude, and a forgotten memory id is never used again', async () => {
+  const { room, members: [, claude, claude2] } = await setup('Mia', 'Claude', 'Claude 2');
+  await room.call('send', claude2, { text: 'hm' });
+  const lead = room.memberByName('Mia');
+  room.s.leadId = null;
+  await room.call('send', lead, { text: 'look here, @Claude 2' });
+  assert.equal((await room.call('wait', claude, { timeout_seconds: 0 })).new_messages.length, 0);
+  assert.equal((await room.call('wait', claude2, { timeout_seconds: 0 })).new_messages.length, 1);
+  await room.call('remember', claude, { text: 'alpha beta gamma' });
+  await room.call('forget', claude, { id: 'M1' });
+  assert.equal((await room.call('remember', claude, { text: 'delta epsilon zeta' })).saved, 'M2');
+  room.close();
+});
+
+test('public link: "always allow" still asks for guests, and links do not lead out of the project', async () => {
+  const projectRoot = tmpProject();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'crewroom-out-'));
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'SECRET');
+  fs.symlinkSync(outside, path.join(projectRoot, 'link'), 'junction');
+  const room = new Room({ projectRoot, isPublic: () => true });
+  const guest = room.memberByToken((await room.call('join', null, { name: 'Guest', app: 'web', via: 'http (public link)' })).your_token);
+  room.s.settings.commands = 'auto';
+  assert.equal((await room.call('run_command', guest, { command: 'node -v', wait_seconds: 0 })).status, 'pending');
+  await assert.rejects(room.call('read_file', guest, { path: 'link/secret.txt' }), /outside the project/);
+  room.close();
+});

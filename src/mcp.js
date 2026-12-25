@@ -193,13 +193,13 @@ export function createMcpServer(ctx) {
 
   tool(
     'ask_member',
-    'Give work to teammates; results come back to you. to: name(s), "auto" or "auto:<skill>" (by skill, rank, usage), or empty for anyone. Small tasks with done_when and a check (runs on finish; failing sends it back).',
+    'Give work to teammates; results come back to you. to: name(s), "auto" or "auto:<skill>", or empty for anyone. Small tasks with done_when and a check (runs on finish; failing sends it back).',
     {
       title: z.string(),
       details: z.string().optional().describe('Instructions.'),
       done_when: z.string().optional().describe('Acceptance criteria.'),
       check: z.string().optional().describe('Command or toolbox name (e.g. "npm test"), or "manual".'),
-      difficulty: z.enum(['easy', 'normal', 'hard']).optional().describe('auto routing: hard -> top ranks, easy -> juniors.'),
+      difficulty: z.enum(['easy', 'normal', 'hard']).optional(),
       to: z.string().optional(),
       kind: z.enum(['task', 'review', 'fix', 'question', 'asset', 'research', 'report']).optional(),
       files: z.array(z.string()).optional(),
@@ -207,6 +207,26 @@ export function createMcpServer(ctx) {
     },
     WRITE,
     act('ask'),
+  );
+
+  tool(
+    'plan_work',
+    'Lead: hand out a whole plan. Tasks run in parallel; one with "after" (keys/ids) starts when those are done. List the files each changes. reviewer: name or auto.',
+    {
+      tasks: z.array(z.object({
+        key: z.string(),
+        title: z.string(),
+        details: z.string().optional(),
+        files: z.array(z.string()).optional(),
+        after: z.array(z.string()).optional(),
+        to: z.string().optional().describe('Default auto.'),
+        done_when: z.string().optional(),
+        check: z.string().optional(),
+        reviewer: z.string().optional(),
+      })),
+    },
+    WRITE,
+    act('plan'),
   );
 
   tool(
@@ -291,10 +311,13 @@ export function createMcpServer(ctx) {
 
   tool(
     'lead_action',
-    'Lead only. new_chapter (value=summary): archive chat, continue fresh. summary/brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause/resume (name or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
-    { action: z.enum(['new_chapter', 'summary', 'knowledge', 'rank', 'pause', 'resume', 'stop', 'lead', 'brief', 'focus']), name: z.string().optional(), value: z.string().optional() },
+    'Lead only. goal (value: what must be true in the end; the team works until it is), goal_done (value: how you checked), goal_stuck (value: your need), goal_stop. new_chapter (value=summary): archive chat, continue fresh. summary/brief (value). knowledge (value: files to read first). rank (name, value senior|mid|junior|trainee|auto). pause/resume (name or all). stop (name): pause, free files, reopen tasks. lead (name). focus (name, value focus|all).',
+    { action: z.enum(['goal', 'goal_done', 'goal_stuck', 'goal_stop', 'new_chapter', 'summary', 'knowledge', 'rank', 'pause', 'resume', 'stop', 'lead', 'brief', 'focus']), name: z.string().optional(), value: z.string().optional(), check: z.string().optional().describe('Command that proves the goal.') },
     WRITE,
     act((a) => {
+      if (a.action === 'goal') return ['set_goal', { text: a.value, check: a.check }];
+      if (a.action === 'goal_stop') return ['stop_goal', {}];
+      if (a.action.startsWith('goal_')) return ['finish_goal', { summary: a.value, status: a.action === 'goal_stuck' ? 'stuck' : 'done' }];
       if (['pause', 'resume', 'stop'].includes(a.action) && a.name) return ['control_member', { name: a.name, action: a.action, reason: a.value }];
       if (a.action === 'stop') throw new RoomError('stop needs the member name.');
       if (a.action === 'new_chapter') return ['new_chapter', { summary: a.value }];

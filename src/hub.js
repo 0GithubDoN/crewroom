@@ -15,6 +15,7 @@ import { createMcpServer } from './mcp.js';
 import { inviteText, invitePrompt } from './invite.js';
 import { savedDiff } from './taskdiff.js';
 import { AgentRunner, PROVIDERS } from './agents.js';
+import { detectClis } from './workers.js';
 import { latestVersion, newer } from './update.js';
 import { startTunnel } from './tunnel.js';
 import { collectUsage, parseClaudeStatusline } from './usage.js';
@@ -55,7 +56,7 @@ export class Hub {
     let room = [...this.rooms.values()].find((r) => r.projectRoot === root);
     if (!room) {
       room = new Room({
-        projectRoot: root, name,
+        projectRoot: root, name, keysDir: path.join(this.home, 'keys'),
         isPublic: () => !!this.tunnel.url || this.tunnel.state === 'starting' || !LOCAL_HOSTS.has(this.host.toLowerCase()),
       });
       room.agents = new AgentRunner(room, { log: (m) => this.log(m) });
@@ -108,17 +109,26 @@ export class Hub {
   }
 
   _saveRegistry() {
-    writeJson(this.registryFile, [...this.rooms.values()].map((r) => ({ projectRoot: r.projectRoot, name: r.s.name })));
+    if (this._loading) return;
+    const open = [...this.rooms.values()].map((r) => ({ projectRoot: r.projectRoot, name: r.s.name }));
+    // Rooms whose folder was not there at startup (a drive that is not plugged in) stay on the list.
+    const missing = (this.missingRooms || []).filter((m) => !open.some((r) => path.resolve(r.projectRoot) === path.resolve(m.projectRoot)));
+    writeJson(this.registryFile, [...open, ...missing]);
   }
 
   _loadRegistry() {
+    this.missingRooms = [];
+    this._loading = true;
     for (const entry of readJson(this.registryFile, [])) {
       try {
         if (fs.existsSync(entry.projectRoot)) this.openRoom(entry.projectRoot);
+        else this.missingRooms.push(entry);
       } catch (err) {
+        this.missingRooms.push(entry);
         this.log(`could not reopen ${entry.projectRoot}: ${err.message}`);
       }
     }
+    this._loading = false;
   }
 
   get localBase() {
@@ -436,14 +446,26 @@ export class Hub {
       return sendJson(res, 200, { messages: room.dashboardMessages({ before: Number(url.searchParams.get('before')) || undefined, limit: 100 }) });
     }
 
-    // Always-on API members: added by the human from the dashboard, on this computer only.
+    // One task with its long texts (the board only gets the beginning of them).
+    if (sub[0] === 'task' && sub[1]) {
+      if (!isAdmin(req.headers['x-admin-key'] || url.searchParams.get('key'))) throw new RoomError('Forbidden', 403);
+      return sendJson(res, 200, room.taskDetails(sub[1]));
+    }
+
+    // Members the hub runs itself: added by the human from the dashboard, on this computer only.
     if (sub[0] === 'agents') {
       if (!isAdmin(req.headers['x-admin-key'] || url.searchParams.get('key'))) throw new RoomError('Forbidden', 403);
-      if (req.method === 'GET') return sendJson(res, 200, { providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, baseUrl: p.baseUrl, model: p.model, noKey: !!p.noKey })) });
-      if (!local) throw new RoomError('API members can only be added on this computer.', 403);
+      if (sub[1] && req.method === 'GET') return sendJson(res, 200, room.agents.liveOutput(decodeURIComponent(sub[1])));
+      if (req.method === 'GET') {
+        return sendJson(res, 200, {
+          clis: await detectClis({ fresh: url.searchParams.has('fresh') }),
+          providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, baseUrl: p.baseUrl, model: p.model, noKey: !!p.noKey })),
+        });
+      }
+      if (!local) throw new RoomError('Workers can only be added or changed on this computer.', 403);
       const body = await readJsonBody(req);
       try {
-        return sendJson(res, 200, await room.agents.add(body));
+        return sendJson(res, 200, sub[1] ? room.agents.update(decodeURIComponent(sub[1]), body) : await room.agents.add(body));
       } catch (err) {
         throw err instanceof RoomError ? err : new RoomError(err.message);
       }
@@ -473,6 +495,7 @@ export class Hub {
       let lastSeq = 0;
       let chapter = room.s.chapter || 1;
       const seenSent = new Map(); // seq -> seen/reactions signature this dashboard has
+      const partSent = new Map(); // section -> its JSON as this dashboard has it
       const push = () => {
         // A new chapter replaced the chat: start the dashboard's feed over.
         if ((room.s.chapter || 1) !== chapter) {
@@ -492,7 +515,16 @@ export class Hub {
         }
         if (messages.length) lastSeq = messages[messages.length - 1].seq;
         else if (reset) lastSeq = room.s.seq;
-        res.write(`data: ${JSON.stringify({ ...room.snapshot({ messageLimit: 0 }), messages, meta, reset, links: this.links(room), version: VERSION, update: this.latest })}\n\n`);
+        // Only the sections that changed: most changes touch one or two of them.
+        const parts = [];
+        for (const [name, value] of Object.entries({ ...room.snapshot({ messageLimit: 0 }), links: this.links(room), version: VERSION, update: this.latest, meta, messages, reset })) {
+          const json = JSON.stringify(value === undefined ? null : value);
+          const always = ['messages', 'meta', 'reset'].includes(name);
+          if (!always && !reset && partSent.get(name) === json) continue;
+          if (!always) partSent.set(name, json);
+          parts.push(`${JSON.stringify(name)}:${json}`);
+        }
+        res.write(`data: {${parts.join(',')}}\n\n`);
       };
       let timer = null;
       const onChange = () => { if (!timer) timer = setTimeout(() => { timer = null; push(); }, 120); };
@@ -553,7 +585,7 @@ export class Hub {
         if (!isAdmin(req.headers['x-admin-key'])) throw new RoomError('Wrong dashboard key.', 403);
         return sendJson(res, 200, await room.call(action, HUMAN, args));
       }
-      if (action === 'join') return sendJson(res, 200, await room.call('join', null, { via: local ? 'cli' : 'http (public link)', ...args, token: tok }));
+      if (action === 'join') return sendJson(res, 200, await room.call('join', null, { ...args, via: local ? 'cli' : 'http (public link)', token: tok }));
       const member = room.memberByToken(tok);
       if (!member) throw new RoomError('Missing or unknown token. Join first.', 401);
       if (['wait', 'read_message', 'read_messages'].includes(action)) args.delivery = messageDelivery(res);
